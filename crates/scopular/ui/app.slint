@@ -618,72 +618,79 @@ export component AppWindow inherits Window {
                                 }
 
                                 Section {
-                                    title: "Inner lines";
-                                    has-switch: true;
-                                    on: root.xstyle.inner-enabled;
-                                    switched(v) => { root.xstyle.inner-enabled = v; root.style-edited(); }
-                                    HorizontalLayout {
-                                        spacing: 20px;
-                                        OSlider {
-                                            label: "Length"; min: 1; max: 100; enabled: root.xstyle.inner-enabled;
-                                            value: root.xstyle.inner-length;
-                                            changed(v) => { root.xstyle.inner-length = v; root.style-edited(); }
-                                        }
-                                        OSlider {
-                                            label: "Thickness"; min: 1; max: 20; enabled: root.xstyle.inner-enabled;
-                                            value: root.xstyle.inner-thickness;
-                                            changed(v) => { root.xstyle.inner-thickness = v; root.style-edited(); }
-                                        }
-                                    }
-                                    HorizontalLayout {
-                                        spacing: 20px;
-                                        OSlider {
-                                            label: "Gap from centre"; min: 0; max: 100; enabled: root.xstyle.inner-enabled;
-                                            value: root.xstyle.inner-gap;
-                                            changed(v) => { root.xstyle.inner-gap = v; root.style-edited(); }
-                                        }
-                                        OSlider {
-                                            label: "Opacity"; suffix: "%"; min: 0; max: 100; enabled: root.xstyle.inner-enabled;
-                                            value: root.xstyle.inner-opacity;
-                                            changed(v) => { root.xstyle.inner-opacity = v; root.style-edited(); }
-                                        }
-                                    }
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        alignment: start;
-                                        Text { text: "Arms"; color: Theme.text2; font-size: 12px; vertical-alignment: center; }
-                                        Rectangle { width: 4px; }
-                                        Chip { text: "Top"; checked: root.xstyle.arm-top; toggled(v) => { root.xstyle.arm-top = v; root.style-edited(); } }
-                                        Chip { text: "Bottom"; checked: root.xstyle.arm-bottom; toggled(v) => { root.xstyle.arm-bottom = v; root.style-edited(); } }
-                                        Chip { text: "Left"; checked: root.xstyle.arm-left; toggled(v) => { root.xstyle.arm-left = v; root.style-edited(); } }
-                                        Chip { text: "Right"; checked: root.xstyle.arm-right; toggled(v) => { root.xstyle.arm-right = v; root.style-edited(); } }
-                                        Hint { text: "  Turn off Top for a T."; vertical-alignment: center; }
-                                    }
-                                }
-
-                                Section {
                                     title: "Centre dot";
                                     has-switch: true;
                                     on: root.xstyle.dot-enabled;
                                     switched(v) => { root.xstyle.dot-enabled = v; root.style-edited(); }
-                                    HorizontalLayout {
-                                        spacing: 20px;
-                                        OSlider {
-                                            label: "Size"; min: 1; max: 20; enabled: root.xstyle.dot-enabled;
-                                            value: root.xstyle.dot-size;
-                                            changed(v) => { root.xstyle.dot-size = v; root.style-edited(); }
+                                    // Settings only show while this part is switched on.
+                                    if root.xstyle.dot-enabled: VerticalLayout {
+                                        spacing: 12px;
+                                        HorizontalLayout {
+                                            spacing: 20px;
+                                            OSlider {
+                                                label: "Size"; min: 1; max: 20;
+                                                value: root.xstyle.dot-size;
+                                                changed(v) => { root.xstyle.dot-size = v; root.style-edited(); }
+                                            }
+                                            OSlider {
+                                                label: "Opacity"; suffix: "%"; min: 0; max: 100;
+                                                value: root.xstyle.dot-opacity;
+                                                changed(v) => { root.xstyle.dot-opacity = v; root.style-edited(); }
+                                            }
                                         }
-                                        OSlider {
-                                            label: "Opacity"; suffix: "%"; min: 0; max: 100; enabled: root.xstyle.dot-enabled;
-                                            value: root.xstyle.dot-opacity;
-                                            changed(v) => { root.xstyle.dot-opacity = v; root.style-edited(); }
+                                        OToggle {
+                                            text: "Round dot";
+                                            checked: root.xstyle.dot-round;
+                                            toggled(v) => { root.xstyle.dot-round = v; root.style-edited(); }
                                         }
                                     }
-                                    OToggle {
-                                        text: "Round dot";
-                                        checked: root.xstyle.dot-round;
-                                        enabled: root.xstyle.dot-enabled;
-                                        toggled(v) => { root.xstyle.dot-round = v; root.style-edited(); }
+                                }
+
+                                Section {
+                                    title: "Inner lines";
+                                    has-switch: true;
+                                    on: root.xstyle.inner-enabled;
+                                    switched(v) => { root.xstyle.inner-enabled = v; root.style-edited(); }
+                                    // Settings only show while this part is switched on.
+                                    if root.xstyle.inner-enabled: VerticalLayout {
+                                        spacing: 12px;
+                                        HorizontalLayout {
+                                            spacing: 20px;
+                                            OSlider {
+                                                label: "Length"; min: 1; max: 100;
+                                                value: root.xstyle.inner-length;
+                                                changed(v) => { root.xstyle.inner-length = v; root.style-edited(); }
+                                            }
+                                            OSlider {
+                                                label: "Thickness"; min: 1; max: 20;
+                                                value: root.xstyle.inner-thickness;
+                                                changed(v) => { root.xstyle.inner-thickness = v; root.style-edited(); }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 20px;
+                                            OSlider {
+                                                label: "Gap from centre"; min: 0; max: 100;
+                                                value: root.xstyle.inner-gap;
+                                                changed(v) => { root.xstyle.inner-gap = v; root.style-edited(); }
+                                            }
+                                            OSlider {
+                                                label: "Opacity"; suffix: "%"; min: 0; max: 100;
+                                                value: root.xstyle.inner-opacity;
+                                                changed(v) => { root.xstyle.inner-opacity = v; root.style-edited(); }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            alignment: start;
+                                            Text { text: "Arms"; color: Theme.text2; font-size: 12px; vertical-alignment: center; }
+                                            Rectangle { width: 4px; }
+                                            Chip { text: "Top"; checked: root.xstyle.arm-top; toggled(v) => { root.xstyle.arm-top = v; root.style-edited(); } }
+                                            Chip { text: "Bottom"; checked: root.xstyle.arm-bottom; toggled(v) => { root.xstyle.arm-bottom = v; root.style-edited(); } }
+                                            Chip { text: "Left"; checked: root.xstyle.arm-left; toggled(v) => { root.xstyle.arm-left = v; root.style-edited(); } }
+                                            Chip { text: "Right"; checked: root.xstyle.arm-right; toggled(v) => { root.xstyle.arm-right = v; root.style-edited(); } }
+                                            Hint { text: "  Turn off Top for a T."; vertical-alignment: center; }
+                                        }
                                     }
                                 }
 
@@ -692,30 +699,34 @@ export component AppWindow inherits Window {
                                     has-switch: true;
                                     on: root.xstyle.outer-enabled;
                                     switched(v) => { root.xstyle.outer-enabled = v; root.style-edited(); }
-                                    HorizontalLayout {
-                                        spacing: 20px;
-                                        OSlider {
-                                            label: "Length"; min: 1; max: 100; enabled: root.xstyle.outer-enabled;
-                                            value: root.xstyle.outer-length;
-                                            changed(v) => { root.xstyle.outer-length = v; root.style-edited(); }
+                                    // Settings only show while this part is switched on.
+                                    if root.xstyle.outer-enabled: VerticalLayout {
+                                        spacing: 12px;
+                                        HorizontalLayout {
+                                            spacing: 20px;
+                                            OSlider {
+                                                label: "Length"; min: 1; max: 100;
+                                                value: root.xstyle.outer-length;
+                                                changed(v) => { root.xstyle.outer-length = v; root.style-edited(); }
+                                            }
+                                            OSlider {
+                                                label: "Thickness"; min: 1; max: 20;
+                                                value: root.xstyle.outer-thickness;
+                                                changed(v) => { root.xstyle.outer-thickness = v; root.style-edited(); }
+                                            }
                                         }
-                                        OSlider {
-                                            label: "Thickness"; min: 1; max: 20; enabled: root.xstyle.outer-enabled;
-                                            value: root.xstyle.outer-thickness;
-                                            changed(v) => { root.xstyle.outer-thickness = v; root.style-edited(); }
-                                        }
-                                    }
-                                    HorizontalLayout {
-                                        spacing: 20px;
-                                        OSlider {
-                                            label: "Gap from centre"; min: 0; max: 100; enabled: root.xstyle.outer-enabled;
-                                            value: root.xstyle.outer-gap;
-                                            changed(v) => { root.xstyle.outer-gap = v; root.style-edited(); }
-                                        }
-                                        OSlider {
-                                            label: "Opacity"; suffix: "%"; min: 0; max: 100; enabled: root.xstyle.outer-enabled;
-                                            value: root.xstyle.outer-opacity;
-                                            changed(v) => { root.xstyle.outer-opacity = v; root.style-edited(); }
+                                        HorizontalLayout {
+                                            spacing: 20px;
+                                            OSlider {
+                                                label: "Gap from centre"; min: 0; max: 100;
+                                                value: root.xstyle.outer-gap;
+                                                changed(v) => { root.xstyle.outer-gap = v; root.style-edited(); }
+                                            }
+                                            OSlider {
+                                                label: "Opacity"; suffix: "%"; min: 0; max: 100;
+                                                value: root.xstyle.outer-opacity;
+                                                changed(v) => { root.xstyle.outer-opacity = v; root.style-edited(); }
+                                            }
                                         }
                                     }
                                 }
@@ -725,23 +736,27 @@ export component AppWindow inherits Window {
                                     has-switch: true;
                                     on: root.xstyle.circle-enabled;
                                     switched(v) => { root.xstyle.circle-enabled = v; root.style-edited(); }
-                                    HorizontalLayout {
-                                        spacing: 20px;
-                                        OSlider {
-                                            label: "Radius"; min: 1; max: 100; enabled: root.xstyle.circle-enabled;
-                                            value: root.xstyle.circle-radius;
-                                            changed(v) => { root.xstyle.circle-radius = v; root.style-edited(); }
+                                    // Settings only show while this part is switched on.
+                                    if root.xstyle.circle-enabled: VerticalLayout {
+                                        spacing: 12px;
+                                        HorizontalLayout {
+                                            spacing: 20px;
+                                            OSlider {
+                                                label: "Radius"; min: 1; max: 100;
+                                                value: root.xstyle.circle-radius;
+                                                changed(v) => { root.xstyle.circle-radius = v; root.style-edited(); }
+                                            }
+                                            OSlider {
+                                                label: "Thickness"; min: 1; max: 20;
+                                                value: root.xstyle.circle-thickness;
+                                                changed(v) => { root.xstyle.circle-thickness = v; root.style-edited(); }
+                                            }
                                         }
                                         OSlider {
-                                            label: "Thickness"; min: 1; max: 20; enabled: root.xstyle.circle-enabled;
-                                            value: root.xstyle.circle-thickness;
-                                            changed(v) => { root.xstyle.circle-thickness = v; root.style-edited(); }
+                                            label: "Opacity"; suffix: "%"; min: 0; max: 100;
+                                            value: root.xstyle.circle-opacity;
+                                            changed(v) => { root.xstyle.circle-opacity = v; root.style-edited(); }
                                         }
-                                    }
-                                    OSlider {
-                                        label: "Opacity"; suffix: "%"; min: 0; max: 100; enabled: root.xstyle.circle-enabled;
-                                        value: root.xstyle.circle-opacity;
-                                        changed(v) => { root.xstyle.circle-opacity = v; root.style-edited(); }
                                     }
                                 }
 
@@ -750,29 +765,33 @@ export component AppWindow inherits Window {
                                     has-switch: true;
                                     on: root.xstyle.outline-enabled;
                                     switched(v) => { root.xstyle.outline-enabled = v; root.style-edited(); }
-                                    HorizontalLayout {
-                                        spacing: 20px;
-                                        OSlider {
-                                            label: "Thickness"; min: 1; max: 4; enabled: root.xstyle.outline-enabled;
-                                            value: root.xstyle.outline-thickness;
-                                            changed(v) => { root.xstyle.outline-thickness = v; root.style-edited(); }
+                                    // Settings only show while this part is switched on.
+                                    if root.xstyle.outline-enabled: VerticalLayout {
+                                        spacing: 12px;
+                                        HorizontalLayout {
+                                            spacing: 20px;
+                                            OSlider {
+                                                label: "Thickness"; min: 1; max: 4;
+                                                value: root.xstyle.outline-thickness;
+                                                changed(v) => { root.xstyle.outline-thickness = v; root.style-edited(); }
+                                            }
+                                            OSlider {
+                                                label: "Opacity"; suffix: "%"; min: 0; max: 100;
+                                                value: root.xstyle.outline-opacity;
+                                                changed(v) => { root.xstyle.outline-opacity = v; root.style-edited(); }
+                                            }
                                         }
-                                        OSlider {
-                                            label: "Opacity"; suffix: "%"; min: 0; max: 100; enabled: root.xstyle.outline-enabled;
-                                            value: root.xstyle.outline-opacity;
-                                            changed(v) => { root.xstyle.outline-opacity = v; root.style-edited(); }
+                                        ColorPick {
+                                            label: "Outline colour";
+                                            value: root.xstyle.outline-color;
+                                            hex: root.xstyle.outline-hex;
+                                            picked(c, h) => {
+                                                root.xstyle.outline-color = c;
+                                                root.xstyle.outline-hex = h;
+                                                root.style-edited();
+                                            }
+                                            hex-entered(t) => { root.color-hex(1, t); }
                                         }
-                                    }
-                                    ColorPick {
-                                        label: "Outline colour";
-                                        value: root.xstyle.outline-color;
-                                        hex: root.xstyle.outline-hex;
-                                        picked(c, h) => {
-                                            root.xstyle.outline-color = c;
-                                            root.xstyle.outline-hex = h;
-                                            root.style-edited();
-                                        }
-                                        hex-entered(t) => { root.color-hex(1, t); }
                                     }
                                 }
                             }
