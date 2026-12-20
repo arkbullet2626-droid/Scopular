@@ -34,8 +34,8 @@ impl Rendered {
     /// Premultiplied BGRA, the layout Windows layered windows expect.
     pub fn to_bgra(&self) -> Vec<u8> {
         let mut out = self.rgba.clone();
-        for px in out.chunks_exact_mut(4) {
-            px.swap(0, 2);
+        for i in (0..out.len()).step_by(4) {
+            out.swap(i, i + 2);
         }
         out
     }
