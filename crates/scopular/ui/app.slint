@@ -1,0 +1,1151 @@
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { Theme, Card, Heading, Hint, OButton, OToggle, Chip, OSlider, ColorPick, OField, Section, DiscordGlyph } from "widgets.slint";
+
+// Mirror of the Rust crosshair style. Opacities are whole percents.
+export struct XStyle {
+    color: color,
+    color-hex: string,
+    opacity: int,
+    rotation: int,
+    inner-enabled: bool,
+    inner-length: int,
+    inner-thickness: int,
+    inner-gap: int,
+    inner-opacity: int,
+    arm-top: bool,
+    arm-bottom: bool,
+    arm-left: bool,
+    arm-right: bool,
+    dot-enabled: bool,
+    dot-size: int,
+    dot-round: bool,
+    dot-opacity: int,
+    outer-enabled: bool,
+    outer-length: int,
+    outer-thickness: int,
+    outer-gap: int,
+    outer-opacity: int,
+    circle-enabled: bool,
+    circle-radius: int,
+    circle-thickness: int,
+    circle-opacity: int,
+    outline-enabled: bool,
+    outline-thickness: int,
+    outline-opacity: int,
+    outline-color: color,
+    outline-hex: string,
+}
+
+export struct PresetItem {
+    name: string,
+    thumb: image,
+    is-default: bool,
+}
+
+export struct GameItem {
+    name: string,
+    exe: string,
+    crosshair-index: int,
+    hide: bool,
+}
+
+component NavTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    width: t.preferred-width + 28px;
+    height: 34px;
+    border-radius: 8px;
+    background: root.active ? Theme.panel : ta.has-hover ? #120E09 : transparent;
+    t := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 500;
+        color: root.active ? Theme.amber : Theme.text2;
+    }
+    Rectangle {
+        y: parent.height - 2px;
+        x: 14px;
+        width: parent.width - 28px;
+        height: 2px;
+        background: root.active ? Theme.amber : transparent;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component WindowButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> close;
+    callback clicked;
+    width: 40px;
+    height: 32px;
+    border-radius: 6px;
+    background: ta.has-hover ? (root.close ? #7A2E14 : Theme.hover) : transparent;
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.glyph;
+        color: Theme.text;
+        font-size: 14px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Logo inherits Rectangle {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    Rectangle { width: 16px; height: 16px; border-radius: 8px; border-width: 2px; border-color: Theme.amber; }
+    Rectangle { x: 12px; y: 4px; width: 2px; height: 5px; background: Theme.amber; }
+    Rectangle { x: 12px; y: 17px; width: 2px; height: 5px; background: Theme.amber; }
+    Rectangle { x: 4px; y: 12px; width: 5px; height: 2px; background: Theme.amber; }
+    Rectangle { x: 17px; y: 12px; width: 5px; height: 2px; background: Theme.amber; }
+    Rectangle { x: 11px; y: 11px; width: 4px; height: 4px; border-radius: 2px; background: Theme.orange; }
+}
+
+// Click, then press a key combination. Esc cancels, Backspace/Delete clears.
+component HotkeyBox inherits Rectangle {
+    in property <string> label;
+    in property <string> description;
+    in property <string> value;
+    in property <string> error;
+    callback captured(string, bool, bool, bool, bool);
+    callback cleared();
+    property <bool> capturing: fs.has-focus;
+    height: 86px;
+    border-radius: 10px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: root.error != "" ? Theme.orange : Theme.border;
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Heading { text: root.label; }
+            Hint { text: root.description; }
+            if root.error != "": Text {
+                text: root.error;
+                color: Theme.orange;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 220px;
+                height: 38px;
+                border-radius: 8px;
+                background: root.capturing ? #2B2210 : Theme.panel;
+                border-width: 1px;
+                border-color: root.capturing ? Theme.amber : Theme.border;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    text: root.capturing ? "Press keys… (Esc cancels)" : root.value == "" ? "Not set" : root.value;
+                    color: root.capturing ? Theme.amber : root.value == "" ? Theme.text2 : Theme.text;
+                    font-size: root.capturing ? 12px : 14px;
+                    font-weight: 600;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { fs.focus(); }
+                }
+                fs := FocusScope {
+                    key-pressed(e) => {
+                        if (e.text == Key.Escape) { self.clear-focus(); return accept; }
+                        if (e.text == Key.Backspace || e.text == Key.Delete) {
+                            root.cleared();
+                            self.clear-focus();
+                            return accept;
+                        }
+                        if (e.text == Key.Shift || e.text == Key.ShiftR || e.text == Key.Control || e.text == Key.ControlR
+                            || e.text == Key.Alt || e.text == Key.AltGr || e.text == Key.Meta || e.text == Key.MetaR) {
+                            return accept; // wait for the real key
+                        }
+                        root.captured(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta);
+                        self.clear-focus();
+                        accept
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Scopular";
+    icon: @image-url("../../../assets/icon.png");
+    no-frame: true;
+    background: Theme.bg;
+    min-width: 960px;
+    min-height: 640px;
+    preferred-width: 1120px;
+    preferred-height: 740px;
+    default-font-size: 13px;
+
+    in-out property <int> page: 0;
+    in property <string> version;
+    in property <bool> enabled: true;
+    in property <string> status-line;
+    in property <string> warning;
+    in property <string> notice;
+
+    // Crosshair page
+    in property <[PresetItem]> presets;
+    in property <int> selected: 0;
+    in property <string> preset-name;
+    in-out property <XStyle> xstyle;
+    in property <image> preview-big;
+    in property <image> preview-small;
+    in property <int> preview-bg: 0;
+    in property <int> preview-zoom: 4;
+    in-out property <bool> confirm-delete: false;
+
+    // Games page
+    in property <[GameItem]> games;
+    in property <[string]> crosshair-choices;
+    in property <[string]> known-games;
+    in property <[string]> running-apps;
+    in property <string> focused-text;
+    in-out property <int> known-pick: 0;
+    in-out property <int> running-pick: 0;
+
+    // Hotkeys page
+    in property <string> hk-toggle;
+    in property <string> hk-next;
+    in property <string> hk-prev;
+    in property <[string]> hk-errors: ["", "", ""];
+
+    // Settings page
+    in property <[string]> displays;
+    in property <int> display-index;
+    in property <bool> center-on-window;
+    in property <int> offset-x;
+    in property <int> offset-y;
+    in property <bool> only-listed;
+    in property <bool> start-with-windows;
+    in property <bool> start-in-tray;
+    in property <bool> fullscreen-tips;
+
+    callback toggle-enabled(bool);
+    callback select-preset(int);
+    callback new-preset();
+    callback duplicate-preset();
+    callback delete-preset();
+    callback restore-builtins();
+    callback rename-preset(string);
+    callback style-edited();
+    callback color-hex(int, string);
+    callback set-preview-bg(int);
+    callback set-preview-zoom(int);
+
+    callback add-known-game(int);
+    callback add-running-app(int);
+    callback refresh-running();
+    callback add-exe(string);
+    callback game-crosshair(int, int);
+    callback game-hide(int, bool);
+    callback remove-game(int);
+
+    callback hotkey-captured(int, string, bool, bool, bool, bool);
+    callback hotkey-cleared(int);
+
+    callback set-display(int);
+    callback set-center-on-window(bool);
+    callback set-offset(int, int);
+    callback set-only-listed(bool);
+    callback set-start-with-windows(bool);
+    callback set-start-in-tray(bool);
+    callback set-fullscreen-tips(bool);
+    callback open-folder();
+    callback open-discord();
+    callback open-github();
+
+    callback start-drag();
+    callback start-resize(int);
+    callback minimize();
+    callback close-to-tray();
+
+    VerticalLayout {
+        // ───────────── Title bar ─────────────
+        Rectangle {
+            height: 52px;
+            background: #0F0C08;
+            TouchArea {
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        root.start-drag();
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 8px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Logo { }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 0px;
+                    Text { text: "Scopular"; color: Theme.text; font-size: 15px; font-weight: 700; }
+                    Text { text: "by Opifex Studios"; color: Theme.text2; font-size: 10px; }
+                }
+                Rectangle { width: 18px; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 2px;
+                    padding-top: 9px;
+                    padding-bottom: 9px;
+                    NavTab { text: "Crosshair"; active: root.page == 0; clicked => { root.page = 0; } }
+                    NavTab { text: "Games"; active: root.page == 1; clicked => { root.page = 1; } }
+                    NavTab { text: "Hotkeys"; active: root.page == 2; clicked => { root.page = 2; } }
+                    NavTab { text: "Settings"; active: root.page == 3; clicked => { root.page = 3; } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                // Master switch
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 132px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: root.enabled ? #2B2210 : Theme.panel;
+                        border-width: 1px;
+                        border-color: root.enabled ? Theme.amber : Theme.border;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: root.enabled ? Theme.green : Theme.text2;
+                                }
+                            }
+                            Text {
+                                text: root.enabled ? "Crosshair ON" : "Crosshair OFF";
+                                color: root.enabled ? Theme.amber : Theme.text2;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.toggle-enabled(!root.enabled); }
+                        }
+                    }
+                }
+                // Discord
+                VerticalLayout {
+                    alignment: center;
+                    discord := Rectangle {
+                        width: 36px;
+                        height: 32px;
+                        border-radius: 6px;
+                        background: dta.has-hover ? Theme.hover : transparent;
+                        DiscordGlyph {
+                            width: 18px;
+                            height: 18px;
+                            fill: dta.has-hover ? #8F9CFF : Theme.text2;
+                        }
+                        dta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-discord(); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        WindowButton { glyph: "—"; clicked => { root.minimize(); } }
+                        WindowButton { glyph: "✕"; close: true; clicked => { root.close-to-tray(); } }
+                    }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+        }
+
+        // ───────────── Pages ─────────────
+        Rectangle {
+            vertical-stretch: 1;
+
+            // CROSSHAIR
+            if root.page == 0: HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+
+                // Left column: list + preview
+                VerticalLayout {
+                    width: 400px;
+                    spacing: 16px;
+                    Card {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                Heading { text: "Crosshairs"; vertical-alignment: center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: "Restore built-ins";
+                                    color: rta.has-hover ? Theme.amber : Theme.text2;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    rta := TouchArea { mouse-cursor: pointer; clicked => { root.restore-builtins(); } }
+                                }
+                            }
+                            Hint { text: "Click one to use it as your default. Games can each pick their own on the Games tab."; }
+                            ScrollView {
+                                vertical-stretch: 1;
+                                min-height: 120px;
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    for p[i] in root.presets: Rectangle {
+                                        height: 40px;
+                                        border-radius: 7px;
+                                        background: i == root.selected ? Theme.panel : pta.has-hover ? #120E09 : transparent;
+                                        border-width: i == root.selected ? 1px : 0px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 10px;
+                                            spacing: 10px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image { source: p.thumb; width: 32px; height: 32px; image-rendering: pixelated; }
+                                            }
+                                            Text {
+                                                text: p.name;
+                                                color: i == root.selected ? Theme.text : Theme.text2;
+                                                font-weight: i == root.selected ? 600 : 400;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                overflow: elide;
+                                            }
+                                            if p.is-default: VerticalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 58px;
+                                                    height: 20px;
+                                                    border-radius: 10px;
+                                                    background: #2B2210;
+                                                    Text {
+                                                        width: parent.width;
+                                                        height: parent.height;
+                                                        text: "Default";
+                                                        color: Theme.amber;
+                                                        font-size: 11px;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        pta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.confirm-delete = false;
+                                                root.select-preset(i);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                OButton { text: "New"; small: true; clicked => { root.new-preset(); } }
+                                OButton { text: "Duplicate"; small: true; clicked => { root.duplicate-preset(); } }
+                                Rectangle { horizontal-stretch: 1; }
+                                if !root.confirm-delete: OButton {
+                                    text: "Delete";
+                                    small: true;
+                                    danger: true;
+                                    enabled: root.presets.length > 1;
+                                    clicked => { root.confirm-delete = true; }
+                                }
+                                if root.confirm-delete: OButton {
+                                    text: "Yes, delete";
+                                    small: true;
+                                    primary: true;
+                                    clicked => {
+                                        root.confirm-delete = false;
+                                        root.delete-preset();
+                                    }
+                                }
+                                if root.confirm-delete: OButton {
+                                    text: "Keep";
+                                    small: true;
+                                    clicked => { root.confirm-delete = false; }
+                                }
+                            }
+                        }
+                    }
+                    Card {
+                        height: 250px;
+                        HorizontalLayout {
+                            padding: 14px;
+                            spacing: 14px;
+                            Rectangle {
+                                width: 220px;
+                                height: 220px;
+                                y: 0px;
+                                border-radius: 8px;
+                                clip: true;
+                                Image { source: root.preview-big; width: 220px; height: 220px; image-rendering: pixelated; }
+                            }
+                            VerticalLayout {
+                                spacing: 8px;
+                                Text { text: "Zoom"; color: Theme.text2; font-size: 12px; }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    alignment: start;
+                                    for z in [2, 4, 8]: Chip {
+                                        text: z + "×";
+                                        checked: root.preview-zoom == z;
+                                        toggled => { root.set-preview-zoom(z); }
+                                    }
+                                }
+                                Text { text: "Background"; color: Theme.text2; font-size: 12px; }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    alignment: start;
+                                    for c[i] in [#282C28, #CDD0D4, #466E32, #78AADC]: Rectangle {
+                                        width: 24px;
+                                        height: 24px;
+                                        border-radius: 5px;
+                                        background: c;
+                                        border-width: root.preview-bg == i ? 2px : 1px;
+                                        border-color: root.preview-bg == i ? Theme.amber : Theme.border;
+                                        TouchArea { mouse-cursor: pointer; clicked => { root.set-preview-bg(i); } }
+                                    }
+                                }
+                                Text { text: "Actual size"; color: Theme.text2; font-size: 12px; }
+                                Rectangle {
+                                    width: 64px;
+                                    height: 64px;
+                                    border-radius: 6px;
+                                    clip: true;
+                                    Image { source: root.preview-small; width: 64px; height: 64px; image-rendering: pixelated; }
+                                }
+                                Rectangle { vertical-stretch: 1; }
+                            }
+                        }
+                    }
+                }
+
+                // Right column: designer
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding-top: 14px;
+                        padding-left: 14px;
+                        padding-right: 6px;
+                        padding-bottom: 6px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            padding-right: 8px;
+                            spacing: 10px;
+                            Heading { text: "Design"; vertical-alignment: center; }
+                            name-field := OField {
+                                horizontal-stretch: 1;
+                                text: root.preset-name;
+                                placeholder: "Crosshair name";
+                                edited(t) => { root.rename-preset(t); }
+                            }
+                        }
+                        Hint { text: "Changes show live on your screen and save automatically."; }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding-right: 10px;
+                                padding-bottom: 8px;
+                                spacing: 12px;
+
+                                Section {
+                                    title: "Colour";
+                                    ColorPick {
+                                        label: "Crosshair colour";
+                                        value: root.xstyle.color;
+                                        hex: root.xstyle.color-hex;
+                                        picked(c, h) => {
+                                            root.xstyle.color = c;
+                                            root.xstyle.color-hex = h;
+                                            root.style-edited();
+                                        }
+                                        hex-entered(t) => { root.color-hex(0, t); }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 20px;
+                                        OSlider {
+                                            label: "Overall opacity";
+                                            suffix: "%";
+                                            min: 5;
+                                            max: 100;
+                                            value: root.xstyle.opacity;
+                                            changed(v) => { root.xstyle.opacity = v; root.style-edited(); }
+                                        }
+                                        OSlider {
+                                            label: "Rotation (45° = X)";
+                                            suffix: "°";
+                                            min: 0;
+                                            max: 90;
+                                            value: root.xstyle.rotation;
+                                            changed(v) => { root.xstyle.rotation = v; root.style-edited(); }
+                                        }
+                                    }
+                                }
+
+                                Section {
+                                    title: "Inner lines";
+                                    has-switch: true;
+                                    on: root.xstyle.inner-enabled;
+                                    switched(v) => { root.xstyle.inner-enabled = v; root.style-edited(); }
+                                    HorizontalLayout {
+                                        spacing: 20px;
+                                        OSlider {
+                                            label: "Length"; min: 1; max: 100; enabled: root.xstyle.inner-enabled;
+                                            value: root.xstyle.inner-length;
+                                            changed(v) => { root.xstyle.inner-length = v; root.style-edited(); }
+                                        }
+                                        OSlider {
+                                            label: "Thickness"; min: 1; max: 20; enabled: root.xstyle.inner-enabled;
+                                            value: root.xstyle.inner-thickness;
+                                            changed(v) => { root.xstyle.inner-thickness = v; root.style-edited(); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 20px;
+                                        OSlider {
+                                            label: "Gap from centre"; min: 0; max: 100; enabled: root.xstyle.inner-enabled;
+                                            value: root.xstyle.inner-gap;
+                                            changed(v) => { root.xstyle.inner-gap = v; root.style-edited(); }
+                                        }
+                                        OSlider {
+                                            label: "Opacity"; suffix: "%"; min: 0; max: 100; enabled: root.xstyle.inner-enabled;
+                                            value: root.xstyle.inner-opacity;
+                                            changed(v) => { root.xstyle.inner-opacity = v; root.style-edited(); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        Text { text: "Arms"; color: Theme.text2; font-size: 12px; vertical-alignment: center; }
+                                        Rectangle { width: 4px; }
+                                        Chip { text: "Top"; checked: root.xstyle.arm-top; toggled(v) => { root.xstyle.arm-top = v; root.style-edited(); } }
+                                        Chip { text: "Bottom"; checked: root.xstyle.arm-bottom; toggled(v) => { root.xstyle.arm-bottom = v; root.style-edited(); } }
+                                        Chip { text: "Left"; checked: root.xstyle.arm-left; toggled(v) => { root.xstyle.arm-left = v; root.style-edited(); } }
+                                        Chip { text: "Right"; checked: root.xstyle.arm-right; toggled(v) => { root.xstyle.arm-right = v; root.style-edited(); } }
+                                        Hint { text: "  Turn off Top for a T."; vertical-alignment: center; }
+                                    }
+                                }
+
+                                Section {
+                                    title: "Centre dot";
+                                    has-switch: true;
+                                    on: root.xstyle.dot-enabled;
+                                    switched(v) => { root.xstyle.dot-enabled = v; root.style-edited(); }
+                                    HorizontalLayout {
+                                        spacing: 20px;
+                                        OSlider {
+                                            label: "Size"; min: 1; max: 20; enabled: root.xstyle.dot-enabled;
+                                            value: root.xstyle.dot-size;
+                                            changed(v) => { root.xstyle.dot-size = v; root.style-edited(); }
+                                        }
+                                        OSlider {
+                                            label: "Opacity"; suffix: "%"; min: 0; max: 100; enabled: root.xstyle.dot-enabled;
+                                            value: root.xstyle.dot-opacity;
+                                            changed(v) => { root.xstyle.dot-opacity = v; root.style-edited(); }
+                                        }
+                                    }
+                                    OToggle {
+                                        text: "Round dot";
+                                        checked: root.xstyle.dot-round;
+                                        enabled: root.xstyle.dot-enabled;
+                                        toggled(v) => { root.xstyle.dot-round = v; root.style-edited(); }
+                                    }
+                                }
+
+                                Section {
+                                    title: "Outer lines";
+                                    has-switch: true;
+                                    on: root.xstyle.outer-enabled;
+                                    switched(v) => { root.xstyle.outer-enabled = v; root.style-edited(); }
+                                    HorizontalLayout {
+                                        spacing: 20px;
+                                        OSlider {
+                                            label: "Length"; min: 1; max: 100; enabled: root.xstyle.outer-enabled;
+                                            value: root.xstyle.outer-length;
+                                            changed(v) => { root.xstyle.outer-length = v; root.style-edited(); }
+                                        }
+                                        OSlider {
+                                            label: "Thickness"; min: 1; max: 20; enabled: root.xstyle.outer-enabled;
+                                            value: root.xstyle.outer-thickness;
+                                            changed(v) => { root.xstyle.outer-thickness = v; root.style-edited(); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 20px;
+                                        OSlider {
+                                            label: "Gap from centre"; min: 0; max: 100; enabled: root.xstyle.outer-enabled;
+                                            value: root.xstyle.outer-gap;
+                                            changed(v) => { root.xstyle.outer-gap = v; root.style-edited(); }
+                                        }
+                                        OSlider {
+                                            label: "Opacity"; suffix: "%"; min: 0; max: 100; enabled: root.xstyle.outer-enabled;
+                                            value: root.xstyle.outer-opacity;
+                                            changed(v) => { root.xstyle.outer-opacity = v; root.style-edited(); }
+                                        }
+                                    }
+                                }
+
+                                Section {
+                                    title: "Circle";
+                                    has-switch: true;
+                                    on: root.xstyle.circle-enabled;
+                                    switched(v) => { root.xstyle.circle-enabled = v; root.style-edited(); }
+                                    HorizontalLayout {
+                                        spacing: 20px;
+                                        OSlider {
+                                            label: "Radius"; min: 1; max: 100; enabled: root.xstyle.circle-enabled;
+                                            value: root.xstyle.circle-radius;
+                                            changed(v) => { root.xstyle.circle-radius = v; root.style-edited(); }
+                                        }
+                                        OSlider {
+                                            label: "Thickness"; min: 1; max: 20; enabled: root.xstyle.circle-enabled;
+                                            value: root.xstyle.circle-thickness;
+                                            changed(v) => { root.xstyle.circle-thickness = v; root.style-edited(); }
+                                        }
+                                    }
+                                    OSlider {
+                                        label: "Opacity"; suffix: "%"; min: 0; max: 100; enabled: root.xstyle.circle-enabled;
+                                        value: root.xstyle.circle-opacity;
+                                        changed(v) => { root.xstyle.circle-opacity = v; root.style-edited(); }
+                                    }
+                                }
+
+                                Section {
+                                    title: "Outline";
+                                    has-switch: true;
+                                    on: root.xstyle.outline-enabled;
+                                    switched(v) => { root.xstyle.outline-enabled = v; root.style-edited(); }
+                                    HorizontalLayout {
+                                        spacing: 20px;
+                                        OSlider {
+                                            label: "Thickness"; min: 1; max: 4; enabled: root.xstyle.outline-enabled;
+                                            value: root.xstyle.outline-thickness;
+                                            changed(v) => { root.xstyle.outline-thickness = v; root.style-edited(); }
+                                        }
+                                        OSlider {
+                                            label: "Opacity"; suffix: "%"; min: 0; max: 100; enabled: root.xstyle.outline-enabled;
+                                            value: root.xstyle.outline-opacity;
+                                            changed(v) => { root.xstyle.outline-opacity = v; root.style-edited(); }
+                                        }
+                                    }
+                                    ColorPick {
+                                        label: "Outline colour";
+                                        value: root.xstyle.outline-color;
+                                        hex: root.xstyle.outline-hex;
+                                        picked(c, h) => {
+                                            root.xstyle.outline-color = c;
+                                            root.xstyle.outline-hex = h;
+                                            root.style-edited();
+                                        }
+                                        hex-entered(t) => { root.color-hex(1, t); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // GAMES
+            if root.page == 1: HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+                VerticalLayout {
+                    width: 380px;
+                    spacing: 16px;
+                    Card {
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+                            Heading { text: "Add a game"; }
+                            Hint { text: "Scopular switches crosshair automatically when that game is focused."; }
+                            Text { text: "Popular games"; color: Theme.text2; font-size: 12px; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                ComboBox {
+                                    horizontal-stretch: 1;
+                                    model: root.known-games;
+                                    current-index <=> root.known-pick;
+                                }
+                                OButton { text: "Add"; primary: true; clicked => { root.add-known-game(root.known-pick); } }
+                            }
+                            Text { text: "From apps running right now"; color: Theme.text2; font-size: 12px; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                ComboBox {
+                                    horizontal-stretch: 1;
+                                    model: root.running-apps;
+                                    current-index <=> root.running-pick;
+                                }
+                                OButton { text: "↻"; clicked => { root.refresh-running(); } }
+                                OButton {
+                                    text: "Add";
+                                    enabled: root.running-apps.length > 0;
+                                    clicked => { root.add-running-app(root.running-pick); }
+                                }
+                            }
+                            Text { text: "Or type the game's .exe name"; color: Theme.text2; font-size: 12px; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                exe-field := OField {
+                                    horizontal-stretch: 1;
+                                    placeholder: "e.g. EscapeFromTarkov.exe";
+                                    accepted(t) => { root.add-exe(t); exe-field.text = ""; }
+                                }
+                                OButton {
+                                    text: "Add";
+                                    clicked => { root.add-exe(exe-field.text); exe-field.text = ""; }
+                                }
+                            }
+                        }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+                            Heading { text: "Right now"; }
+                            Text { text: root.focused-text; color: Theme.text; wrap: word-wrap; }
+                        }
+                    }
+                    Card {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+                            alignment: start;
+                            Heading { text: "Plays fair"; }
+                            Hint {
+                                text: "Scopular is its own see-through window drawn on top of the game. It never touches game files or memory and never changes your input. Some games or tournament rules don't allow overlays at all: add those here and set them to Hide.";
+                            }
+                        }
+                    }
+                }
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+                        Heading { text: "Your games"; }
+                        if root.games.length == 0: Hint {
+                            text: "No games yet. Without any, your default crosshair shows everywhere (you can change that in Settings).";
+                        }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                spacing: 8px;
+                                padding-right: 10px;
+                                alignment: start;
+                                for g[i] in root.games: Rectangle {
+                                    height: 64px;
+                                    border-radius: 8px;
+                                    background: Theme.panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 10px;
+                                        spacing: 12px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: g.name; color: Theme.text; font-weight: 600; overflow: elide; }
+                                            Text { text: g.exe; color: Theme.text2; font-size: 11px; overflow: elide; }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ComboBox {
+                                                width: 190px;
+                                                enabled: !g.hide;
+                                                model: root.crosshair-choices;
+                                                current-index: g.crosshair-index;
+                                                selected => { root.game-crosshair(i, self.current-index); }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            OToggle {
+                                                text: "Hide";
+                                                checked: g.hide;
+                                                toggled(v) => { root.game-hide(i, v); }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            OButton {
+                                                text: "Remove";
+                                                small: true;
+                                                danger: true;
+                                                clicked => { root.remove-game(i); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // HOTKEYS
+            if root.page == 2: VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                alignment: start;
+                HotkeyBox {
+                    label: "Turn crosshair on / off";
+                    description: "Works anywhere, even while a game is focused.";
+                    value: root.hk-toggle;
+                    error: root.hk-errors[0];
+                    captured(t, c, a, s, m) => { root.hotkey-captured(0, t, c, a, s, m); }
+                    cleared => { root.hotkey-cleared(0); }
+                }
+                HotkeyBox {
+                    label: "Next crosshair";
+                    description: "Cycles through your crosshairs. In a game with its own crosshair, changes that game's pick.";
+                    value: root.hk-next;
+                    error: root.hk-errors[1];
+                    captured(t, c, a, s, m) => { root.hotkey-captured(1, t, c, a, s, m); }
+                    cleared => { root.hotkey-cleared(1); }
+                }
+                HotkeyBox {
+                    label: "Previous crosshair";
+                    description: "Same as above, the other way.";
+                    value: root.hk-prev;
+                    error: root.hk-errors[2];
+                    captured(t, c, a, s, m) => { root.hotkey-captured(2, t, c, a, s, m); }
+                    cleared => { root.hotkey-cleared(2); }
+                }
+                Hint {
+                    text: "Click a box, then press the combo. Backspace clears it. Letters and numbers need Ctrl, Alt or Win so they don't block typing. The defaults avoid the NVIDIA, Steam and Discord overlay shortcuts.";
+                }
+            }
+
+            // SETTINGS
+            if root.page == 3: HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 16px;
+                    alignment: start;
+                    Card {
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 12px;
+                            Heading { text: "Position"; }
+                            Text { text: "Screen"; color: Theme.text2; font-size: 12px; }
+                            ComboBox {
+                                model: root.displays;
+                                current-index: root.display-index;
+                                selected => { root.set-display(self.current-index); }
+                            }
+                            OToggle {
+                                text: "Centre on the game window (for windowed games)";
+                                checked: root.center-on-window;
+                                toggled(v) => { root.set-center-on-window(v); }
+                            }
+                            HorizontalLayout {
+                                spacing: 20px;
+                                OSlider {
+                                    label: "Nudge left / right"; min: -50; max: 50;
+                                    value: root.offset-x;
+                                    changed(v) => { root.set-offset(v, root.offset-y); }
+                                }
+                                OSlider {
+                                    label: "Nudge up / down"; min: -50; max: 50;
+                                    value: root.offset-y;
+                                    changed(v) => { root.set-offset(root.offset-x, v); }
+                                }
+                            }
+                            Hint { text: "Only nudge if a game's own centre is off by a pixel. 0 / 0 is the exact screen centre."; }
+                        }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 12px;
+                            Heading { text: "Behaviour"; }
+                            OToggle {
+                                text: "Only show the crosshair in games on my Games list";
+                                checked: root.only-listed;
+                                toggled(v) => { root.set-only-listed(v); }
+                            }
+                            OToggle {
+                                text: "Warn me when a game's exclusive fullscreen hides the crosshair";
+                                checked: root.fullscreen-tips;
+                                toggled(v) => { root.set-fullscreen-tips(v); }
+                            }
+                            OToggle {
+                                text: "Start with Windows (in the tray)";
+                                checked: root.start-with-windows;
+                                toggled(v) => { root.set-start-with-windows(v); }
+                            }
+                            OToggle {
+                                text: "Open in the tray instead of showing this window";
+                                checked: root.start-in-tray;
+                                toggled(v) => { root.set-start-in-tray(v); }
+                            }
+                            Hint { text: "Closing this window keeps the crosshair running in the tray. Right-click the tray icon to exit."; }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    width: 360px;
+                    spacing: 16px;
+                    alignment: start;
+                    Card {
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+                            Heading { text: "About"; }
+                            Text { text: "Scopular " + root.version; color: Theme.text; font-weight: 600; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 44px;
+                                    height: 20px;
+                                    border-radius: 10px;
+                                    background: #12251C;
+                                    Text {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: "Free";
+                                        color: Theme.green;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Text { text: "Open source · MIT licence"; color: Theme.text2; vertical-alignment: center; }
+                            }
+                            Hint { text: "Made by Opifex Studios. For ages 13+. Scopular has no accounts, no ads and never goes online."; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                OButton { text: "Join our Discord"; primary: true; clicked => { root.open-discord(); } }
+                                OButton { text: "GitHub"; clicked => { root.open-github(); } }
+                            }
+                        }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+                            Heading { text: "Your data"; }
+                            Hint { text: "Crosshairs, games and settings are saved in Opifex\\Scopular inside your AppData folder."; }
+                            HorizontalLayout {
+                                alignment: start;
+                                OButton { text: "Open settings folder"; clicked => { root.open-folder(); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ───────────── Status bar ─────────────
+        Rectangle {
+            height: 34px;
+            background: #0F0C08;
+            Rectangle { y: 0px; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+                Text {
+                    text: root.warning != "" ? "⚠ " + root.warning : root.notice != "" ? root.notice : root.status-line;
+                    color: root.warning != "" ? Theme.orange : root.notice != "" ? Theme.amber : Theme.text2;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.version;
+                    color: Theme.text2;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // Invisible resize edges (the window has no system frame).
+    TouchArea {
+        x: 0px; y: 6px; width: 5px; height: parent.height - 12px;
+        mouse-cursor: ew-resize;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.start-resize(3); } }
+    }
+    TouchArea {
+        x: parent.width - 5px; y: 6px; width: 5px; height: parent.height - 12px;
+        mouse-cursor: ew-resize;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.start-resize(1); } }
+    }
+    TouchArea {
+        x: 6px; y: parent.height - 5px; width: parent.width - 12px; height: 5px;
+        mouse-cursor: ns-resize;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.start-resize(2); } }
+    }
+    TouchArea {
+        x: 6px; y: 0px; width: parent.width - 12px; height: 4px;
+        mouse-cursor: ns-resize;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.start-resize(0); } }
+    }
+    TouchArea {
+        x: parent.width - 10px; y: parent.height - 10px; width: 10px; height: 10px;
+        mouse-cursor: nwse-resize;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.start-resize(5); } }
+    }
+    TouchArea {
+        x: 0px; y: parent.height - 10px; width: 10px; height: 10px;
+        mouse-cursor: nesw-resize;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.start-resize(6); } }
+    }
+    TouchArea {
+        x: parent.width - 10px; y: 0px; width: 10px; height: 10px;
+        mouse-cursor: nesw-resize;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.start-resize(4); } }
+    }
+    TouchArea {
+        x: 0px; y: 0px; width: 10px; height: 10px;
+        mouse-cursor: nwse-resize;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.start-resize(7); } }
+    }
+}

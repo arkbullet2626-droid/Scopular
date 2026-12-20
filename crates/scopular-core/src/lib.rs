@@ -1,0 +1,15 @@
+//! Scopular core: the crosshair model, renderer, presets and saved settings.
+//! Platform-independent so it can be unit-tested anywhere.
+
+#![cfg_attr(test, allow(clippy::field_reassign_with_default))]
+
+pub mod config;
+pub mod hotkey;
+pub mod presets;
+pub mod render;
+pub mod style;
+
+pub use config::{Config, Crosshair, GameProfile, Resolved};
+pub use hotkey::Hotkey;
+pub use render::{render, Rendered};
+pub use style::{Rgb, Style};

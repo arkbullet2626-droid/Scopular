@@ -1,0 +1,409 @@
+// Opifex-styled building blocks for Scopular's window.
+
+export global Theme {
+    out property <color> bg: #0B0906;
+    out property <color> card: #15110B;
+    out property <color> panel: #1C170F;
+    out property <color> border: #2E2617;
+    out property <color> text: #F2EBDD;
+    out property <color> text2: #A3967E;
+    out property <color> amber: #F2B544;
+    out property <color> orange: #E0782F;
+    out property <color> green: #5BE3A6;
+    out property <color> hover: #241D12;
+}
+
+export component Card inherits Rectangle {
+    background: Theme.card;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: 10px;
+}
+
+export component Heading inherits Text {
+    color: Theme.text;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+export component Hint inherits Text {
+    color: Theme.text2;
+    font-size: 12px;
+    wrap: word-wrap;
+}
+
+export component OButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    in property <bool> small;
+    callback clicked;
+    height: root.small ? 26px : 32px;
+    min-width: label.preferred-width + (root.small ? 16px : 24px);
+    border-radius: 6px;
+    border-width: root.primary ? 0px : 1px;
+    border-color: root.danger && ta.has-hover ? Theme.orange : Theme.border;
+    background: !root.enabled ? Theme.panel
+        : root.primary ? (ta.pressed ? #D99F35 : ta.has-hover ? #FFC65C : Theme.amber)
+        : (ta.pressed ? #2E2617 : ta.has-hover ? Theme.hover : Theme.panel);
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: root.primary ? #1A1205 : root.danger && ta.has-hover ? Theme.orange : Theme.text;
+        font-size: root.small ? 12px : 13px;
+        font-weight: root.primary ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        opacity: root.enabled ? 1 : 0.4;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A pill switch with a label. `checked` is driven by the parent; clicking
+// asks the parent to change it through `toggled`.
+export component OToggle inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    height: 26px;
+    min-width: 46px + label.preferred-width;
+    HorizontalLayout {
+        spacing: 10px;
+        Rectangle {
+            width: 36px;
+            pill := Rectangle {
+                x: 0px;
+                y: (parent.height - 20px) / 2;
+                width: 36px;
+                height: 20px;
+                border-radius: 10px;
+                background: root.checked ? Theme.amber : Theme.border;
+                opacity: root.enabled ? 1 : 0.4;
+                Rectangle {
+                    width: 14px;
+                    height: 14px;
+                    y: 3px;
+                    x: root.checked ? 19px : 3px;
+                    border-radius: 7px;
+                    background: root.checked ? #1A1205 : Theme.text2;
+                    animate x { duration: 120ms; }
+                }
+            }
+        }
+        label := Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+// Small on/off chip, used for the four crosshair arms.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled(bool);
+    height: 26px;
+    min-width: t.preferred-width + 20px;
+    border-radius: 13px;
+    border-width: 1px;
+    border-color: root.checked ? Theme.amber : Theme.border;
+    background: root.checked ? #2B2210 : ta.has-hover ? Theme.hover : Theme.panel;
+    t := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: 12px;
+        color: root.checked ? Theme.amber : Theme.text2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+component StepButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    background: ta.pressed ? #2E2617 : ta.has-hover ? Theme.hover : Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: Theme.text;
+        font-size: 14px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Integer slider with − / + buttons for pixel-exact nudges.
+export component OSlider inherits VerticalLayout {
+    in property <string> label;
+    in property <int> min: 0;
+    in property <int> max: 100;
+    in property <int> value;
+    in property <string> suffix: " px";
+    in property <bool> enabled: true;
+    callback changed(int);
+    spacing: 4px;
+    opacity: root.enabled ? 1 : 0.4;
+
+    function set(v: int) {
+        if (!root.enabled) { return; }
+        if (v < root.min) { root.changed(root.min); return; }
+        if (v > root.max) { root.changed(root.max); return; }
+        if (v != root.value) { root.changed(v); }
+    }
+
+    HorizontalLayout {
+        Text {
+            text: root.label;
+            color: Theme.text2;
+            font-size: 12px;
+        }
+        Text {
+            text: root.value + root.suffix;
+            color: Theme.text;
+            font-size: 12px;
+            horizontal-alignment: right;
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        height: 22px;
+        StepButton {
+            text: "−";
+            clicked => { root.set(root.value - 1); }
+        }
+        track := Rectangle {
+            property <float> frac: root.max > root.min ? (root.value - root.min) / (root.max - root.min) : 0;
+            Rectangle {
+                x: 0px;
+                y: (parent.height - 4px) / 2;
+                width: parent.width;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.border;
+            }
+            // Fill grows from 0 (the middle, for ranges like -50..50).
+            property <float> zero: root.min < 0 && root.max > 0 ? (0 - root.min) / (root.max - root.min) : 0;
+            Rectangle {
+                x: Math.min(parent.zero, parent.frac) * parent.width;
+                y: (parent.height - 4px) / 2;
+                width: Math.abs(parent.frac - parent.zero) * parent.width;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.amber;
+            }
+            Rectangle {
+                x: parent.frac * (parent.width - 14px);
+                y: (parent.height - 14px) / 2;
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                background: ta.pressed || ta.has-hover ? Theme.amber : Theme.text;
+            }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                function set-from(px: length) {
+                    root.set(Math.round(root.min + Math.max(0, Math.min(1, (px - 7px) / (self.width - 14px))) * (root.max - root.min)));
+                }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        self.set-from(self.mouse-x);
+                    }
+                }
+                moved => {
+                    if (self.pressed) { self.set-from(self.mouse-x); }
+                }
+                scroll-event(e) => {
+                    if (e.delta-y > 0) { root.set(root.value + 1); return accept; }
+                    if (e.delta-y < 0) { root.set(root.value - 1); return accept; }
+                    reject
+                }
+            }
+        }
+        StepButton {
+            text: "+";
+            clicked => { root.set(root.value + 1); }
+        }
+    }
+}
+
+export struct Swatch {
+    c: color,
+    hex: string,
+}
+
+// Colour swatches plus a hex box. Swatch clicks report both forms; typed hex
+// goes through `hex-entered` so Rust can validate it.
+export component ColorPick inherits VerticalLayout {
+    in property <string> label;
+    in property <color> value;
+    in property <string> hex;
+    callback picked(color, string);
+    callback hex-entered(string);
+    spacing: 6px;
+    property <[Swatch]> swatches: [
+        { c: #00FF00, hex: "#00FF00" },
+        { c: #00FFFF, hex: "#00FFFF" },
+        { c: #FFFF00, hex: "#FFFF00" },
+        { c: #FF0000, hex: "#FF0000" },
+        { c: #FF00FF, hex: "#FF00FF" },
+        { c: #FFFFFF, hex: "#FFFFFF" },
+        { c: #F2B544, hex: "#F2B544" },
+        { c: #000000, hex: "#000000" },
+    ];
+    changed hex => { field.text = root.hex; }
+    init => { field.text = root.hex; }
+
+    Text {
+        text: root.label;
+        color: Theme.text2;
+        font-size: 12px;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        for s in root.swatches: Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 5px;
+            background: s.c;
+            border-width: s.hex == root.hex ? 2px : 1px;
+            border-color: s.hex == root.hex ? Theme.amber : Theme.border;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.picked(s.c, s.hex); }
+            }
+        }
+        Rectangle { width: 6px; }
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 5px;
+            background: root.value;
+            border-width: 1px;
+            border-color: Theme.border;
+        }
+        Rectangle {
+            width: 92px;
+            height: 24px;
+            border-radius: 5px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: field.has-focus ? Theme.amber : Theme.border;
+            field := TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-size: 12px;
+                single-line: true;
+                selection-background-color: #5A4520;
+                edited => {
+                    if (self.text.character-count == 7) { root.hex-entered(self.text); }
+                }
+                accepted => { root.hex-entered(self.text); }
+            }
+        }
+    }
+}
+
+// Plain text field in Opifex colours.
+export component OField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    callback edited(string);
+    callback accepted(string);
+    height: 32px;
+    border-radius: 6px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.amber : Theme.border;
+    Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.placeholder;
+        color: Theme.text2;
+        font-size: 13px;
+        visible: input.text == "";
+    }
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        vertical-alignment: center;
+        color: Theme.text;
+        font-size: 13px;
+        single-line: true;
+        selection-background-color: #5A4520;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+}
+
+// Section of the designer: a card with a title, an optional enable switch and content.
+export component Section inherits Card {
+    in property <string> title;
+    in property <bool> has-switch;
+    in property <bool> on: true;
+    callback switched(bool);
+    VerticalLayout {
+        padding: 14px;
+        spacing: 12px;
+        HorizontalLayout {
+            height: 26px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.has-switch: OToggle {
+                horizontal-stretch: 0;
+                text: root.on ? "On" : "Off";
+                checked: root.on;
+                toggled(v) => { root.switched(v); }
+            }
+        }
+        @children
+    }
+}
+
+// Discord glyph (simple-icons, CC0).
+export component DiscordGlyph inherits Path {
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: "M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z";
+}
