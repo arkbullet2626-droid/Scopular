@@ -1,3 +1,5 @@
+<img src="assets/logo/scopular-wordmark.svg" alt="Scopular by Opifex Studios" width="517">
+
 # Scopular
 
 A free, lightweight crosshair overlay for Windows, by **Opifex Studios**.

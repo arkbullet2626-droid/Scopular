@@ -21,7 +21,7 @@ const PREVIEW_BGS: [Rgb; 4] = [
     Rgb::new(0x46, 0x6E, 0x32),
     Rgb::new(0x78, 0xAA, 0xDC),
 ];
-const THUMB_BG: Rgb = Rgb::new(0x1C, 0x17, 0x0F);
+const THUMB_BG: Rgb = Rgb::new(0x10, 0x24, 0x3F);
 
 struct Ctx {
     ui: slint::Weak<AppWindow>,
@@ -925,6 +925,21 @@ mod tests {
         for (_, _, s) in scopular_core::presets::builtin() {
             let back = from_x(&to_x(&s), &s);
             assert_eq!(back, s.sanitized());
+        }
+    }
+
+    /// Windows' UI font lacks many symbols (a "✕" button once showed up blank).
+    /// Anything outside this known-good list must be drawn as a shape instead.
+    #[test]
+    fn ui_text_only_uses_characters_segoe_ui_has() {
+        const OK: &str = "…°·×−";
+        for (file, src) in [("app", include_str!("../ui/app.slint")), ("widgets", include_str!("../ui/widgets.slint"))] {
+            for (n, line) in src.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                if let Some(c) = code.chars().find(|c| !c.is_ascii() && !OK.contains(*c)) {
+                    panic!("{file}.slint:{}: {c:?} may be missing on Windows", n + 1);
+                }
+            }
         }
     }
 

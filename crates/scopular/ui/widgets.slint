@@ -1,16 +1,27 @@
-// Opifex-styled building blocks for Scopular's window.
+// Building blocks for Scopular's window.
 
 export global Theme {
-    out property <color> bg: #0B0906;
-    out property <color> card: #15110B;
-    out property <color> panel: #1C170F;
-    out property <color> border: #2E2617;
-    out property <color> text: #F2EBDD;
-    out property <color> text2: #A3967E;
-    out property <color> amber: #F2B544;
-    out property <color> orange: #E0782F;
+    // Scopular's own palette, from the logo (assets/logo/NOTES.txt).
+    out property <color> bg: #071222;
+    out property <color> bar: #091729;
+    out property <color> card: #0B1B33;
+    out property <color> panel: #10243F;
+    out property <color> hover: #17304F;
+    out property <color> pressed: #1D3658;
+    out property <color> border: #1D3658;
+    out property <color> text: #FFFFFF;
+    out property <color> text2: #8FA9C9;
+    out property <color> accent: #1FE0FF;
+    out property <color> accent-hover: #6BEBFF;
+    out property <color> accent-pressed: #17B9D4;
+    // Tinted background behind accent-coloured text.
+    out property <color> accent-dim: #0D3349;
+    // Text and icons on top of the accent colour.
+    out property <color> on-accent: #0B1B33;
+    out property <color> selection: #1B5A75;
+    // Warnings, errors and destructive buttons only.
+    out property <color> warn: #FF9466;
     out property <color> green: #5BE3A6;
-    out property <color> hover: #241D12;
 }
 
 export component Card inherits Rectangle {
@@ -43,15 +54,15 @@ export component OButton inherits Rectangle {
     min-width: label.preferred-width + (root.small ? 16px : 24px);
     border-radius: 6px;
     border-width: root.primary ? 0px : 1px;
-    border-color: root.danger && ta.has-hover ? Theme.orange : Theme.border;
+    border-color: root.danger && ta.has-hover ? Theme.warn : Theme.border;
     background: !root.enabled ? Theme.panel
-        : root.primary ? (ta.pressed ? #D99F35 : ta.has-hover ? #FFC65C : Theme.amber)
-        : (ta.pressed ? #2E2617 : ta.has-hover ? Theme.hover : Theme.panel);
+        : root.primary ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.panel);
     label := Text {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: root.primary ? #1A1205 : root.danger && ta.has-hover ? Theme.orange : Theme.text;
+        color: root.primary ? Theme.on-accent : root.danger && ta.has-hover ? Theme.warn : Theme.text;
         font-size: root.small ? 12px : 13px;
         font-weight: root.primary ? 600 : 500;
         horizontal-alignment: center;
@@ -84,7 +95,7 @@ export component OToggle inherits Rectangle {
                 width: 36px;
                 height: 20px;
                 border-radius: 10px;
-                background: root.checked ? Theme.amber : Theme.border;
+                background: root.checked ? Theme.accent : Theme.border;
                 opacity: root.enabled ? 1 : 0.4;
                 Rectangle {
                     width: 14px;
@@ -92,7 +103,7 @@ export component OToggle inherits Rectangle {
                     y: 3px;
                     x: root.checked ? 19px : 3px;
                     border-radius: 7px;
-                    background: root.checked ? #1A1205 : Theme.text2;
+                    background: root.checked ? Theme.on-accent : Theme.text2;
                     animate x { duration: 120ms; }
                 }
             }
@@ -120,14 +131,14 @@ export component Chip inherits Rectangle {
     min-width: t.preferred-width + 20px;
     border-radius: 13px;
     border-width: 1px;
-    border-color: root.checked ? Theme.amber : Theme.border;
-    background: root.checked ? #2B2210 : ta.has-hover ? Theme.hover : Theme.panel;
+    border-color: root.checked ? Theme.accent : Theme.border;
+    background: root.checked ? Theme.accent-dim : ta.has-hover ? Theme.hover : Theme.panel;
     t := Text {
         width: parent.width;
         height: parent.height;
         text: root.text;
         font-size: 12px;
-        color: root.checked ? Theme.amber : Theme.text2;
+        color: root.checked ? Theme.accent : Theme.text2;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -143,7 +154,7 @@ component StepButton inherits Rectangle {
     width: 22px;
     height: 22px;
     border-radius: 5px;
-    background: ta.pressed ? #2E2617 : ta.has-hover ? Theme.hover : Theme.panel;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.panel;
     border-width: 1px;
     border-color: Theme.border;
     Text {
@@ -218,7 +229,7 @@ export component OSlider inherits VerticalLayout {
                 width: Math.abs(parent.frac - parent.zero) * parent.width;
                 height: 4px;
                 border-radius: 2px;
-                background: Theme.amber;
+                background: Theme.accent;
             }
             Rectangle {
                 x: parent.frac * (parent.width - 14px);
@@ -226,7 +237,7 @@ export component OSlider inherits VerticalLayout {
                 width: 14px;
                 height: 14px;
                 border-radius: 7px;
-                background: ta.pressed || ta.has-hover ? Theme.amber : Theme.text;
+                background: ta.pressed || ta.has-hover ? Theme.accent : Theme.text;
             }
             ta := TouchArea {
                 mouse-cursor: pointer;
@@ -293,10 +304,20 @@ export component ColorPick inherits VerticalLayout {
         for s in root.swatches: Rectangle {
             width: 24px;
             height: 24px;
-            border-radius: 5px;
-            background: s.c;
-            border-width: s.hex == root.hex ? 2px : 1px;
-            border-color: s.hex == root.hex ? Theme.amber : Theme.border;
+            border-radius: 6px;
+            border-width: s.hex == root.hex ? 2px : 0px;
+            border-color: Theme.text;
+            Rectangle {
+                property <length> inset: s.hex == root.hex ? 4px : 0px;
+                x: self.inset;
+                y: self.inset;
+                width: parent.width - 2 * self.inset;
+                height: parent.height - 2 * self.inset;
+                border-radius: s.hex == root.hex ? 3px : 5px;
+                background: s.c;
+                border-width: s.hex == root.hex ? 0px : 1px;
+                border-color: Theme.border;
+            }
             TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.picked(s.c, s.hex); }
@@ -317,7 +338,7 @@ export component ColorPick inherits VerticalLayout {
             border-radius: 5px;
             background: Theme.panel;
             border-width: 1px;
-            border-color: field.has-focus ? Theme.amber : Theme.border;
+            border-color: field.has-focus ? Theme.accent : Theme.border;
             field := TextInput {
                 x: 8px;
                 width: parent.width - 16px;
@@ -326,7 +347,7 @@ export component ColorPick inherits VerticalLayout {
                 color: Theme.text;
                 font-size: 12px;
                 single-line: true;
-                selection-background-color: #5A4520;
+                selection-background-color: Theme.selection;
                 edited => {
                     if (self.text.character-count == 7) { root.hex-entered(self.text); }
                 }
@@ -336,7 +357,7 @@ export component ColorPick inherits VerticalLayout {
     }
 }
 
-// Plain text field in Opifex colours.
+// Plain text field.
 export component OField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
@@ -346,7 +367,7 @@ export component OField inherits Rectangle {
     border-radius: 6px;
     background: Theme.panel;
     border-width: 1px;
-    border-color: input.has-focus ? Theme.amber : Theme.border;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
     Text {
         x: 10px;
         width: parent.width - 20px;
@@ -365,7 +386,7 @@ export component OField inherits Rectangle {
         color: Theme.text;
         font-size: 13px;
         single-line: true;
-        selection-background-color: #5A4520;
+        selection-background-color: Theme.selection;
         edited => { root.edited(self.text); }
         accepted => { root.accepted(self.text); }
     }

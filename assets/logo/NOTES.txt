@@ -1,0 +1,15 @@
+SCOPULAR LOGO NOTES
+
+Colours (replace the amber palette in the brief):
+  Cyan        #1FE0FF   crosshair, second half of the tile
+  Navy        #0B1B33   tile, pointer, wordmark background
+  Navy edge   #1D3658   tile edge
+  White       #FFFFFF   centre dot, wordmark name
+  Soft blue   #8FA9C9   wordmark byline
+
+Symmetry: mirrors across one diagonal only, by design. See check.txt.
+Icon sizes 16, 20 and 24 use a hand-set pixel pointer and drop the two small ring
+pieces beside the cut. Use the PNG or ICO at small sizes, not a shrunken SVG.
+scopular-mark.svg is drawn on a 26 px grid: use it at 26 px or whole multiples.
+
+Wordmark font: Manrope (SIL Open Font License 1.1), converted to outlines.

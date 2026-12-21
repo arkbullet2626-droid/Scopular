@@ -56,7 +56,7 @@ component NavTab inherits Rectangle {
     width: t.preferred-width + 28px;
     height: 34px;
     border-radius: 8px;
-    background: root.active ? Theme.panel : ta.has-hover ? #120E09 : transparent;
+    background: root.active ? Theme.panel : ta.has-hover ? #0E2039 : transparent;
     t := Text {
         width: parent.width;
         height: parent.height;
@@ -65,14 +65,14 @@ component NavTab inherits Rectangle {
         vertical-alignment: center;
         font-size: 13px;
         font-weight: root.active ? 600 : 500;
-        color: root.active ? Theme.amber : Theme.text2;
+        color: root.active ? Theme.accent : Theme.text2;
     }
     Rectangle {
         y: parent.height - 2px;
         x: 14px;
         width: parent.width - 28px;
         height: 2px;
-        background: root.active ? Theme.amber : transparent;
+        background: root.active ? Theme.accent : transparent;
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -80,39 +80,57 @@ component NavTab inherits Rectangle {
     }
 }
 
+// Drawn as shapes, not text: Segoe UI has no "✕", so it showed up blank on Windows.
 component WindowButton inherits Rectangle {
-    in property <string> glyph;
     in property <bool> close;
     callback clicked;
     width: 40px;
     height: 32px;
     border-radius: 6px;
-    background: ta.has-hover ? (root.close ? #7A2E14 : Theme.hover) : transparent;
-    Text {
-        width: parent.width;
-        height: parent.height;
-        text: root.glyph;
-        color: Theme.text;
-        font-size: 14px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    background: ta.has-hover ? (root.close ? #C2403A : Theme.hover) : transparent;
+    if root.close: Path {
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        fill: Theme.text;
+        commands: "M1.1 0L6 4.9L10.9 0L12 1.1L7.1 6L12 10.9L10.9 12L6 7.1L1.1 12L0 10.9L4.9 6L0 1.1Z";
     }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    if !root.close: Rectangle {
+        width: 12px;
+        height: 2px;
+        background: Theme.text;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
+// The Scopular mark (assets/logo/scopular-mark.svg), drawn on its 26 px grid.
 component Logo inherits Rectangle {
     width: 26px;
     height: 26px;
-    border-radius: 7px;
-    background: Theme.card;
-    border-width: 1px;
-    border-color: Theme.border;
-    Rectangle { width: 16px; height: 16px; border-radius: 8px; border-width: 2px; border-color: Theme.amber; }
-    Rectangle { x: 12px; y: 4px; width: 2px; height: 5px; background: Theme.amber; }
-    Rectangle { x: 12px; y: 17px; width: 2px; height: 5px; background: Theme.amber; }
-    Rectangle { x: 4px; y: 12px; width: 5px; height: 2px; background: Theme.amber; }
-    Rectangle { x: 17px; y: 12px; width: 5px; height: 2px; background: Theme.amber; }
-    Rectangle { x: 11px; y: 11px; width: 4px; height: 4px; border-radius: 2px; background: Theme.orange; }
+    Path {
+        width: 26px;
+        height: 26px;
+        viewbox-x: -13;
+        viewbox-y: -13;
+        viewbox-width: 26;
+        viewbox-height: 26;
+        fill: Theme.accent;
+        commands: "M-8.98 -2A9.2 9.2 0 0 1 -2 -8.98L-2 -6.185A6.5 6.5 0 0 0 -6.185 -2ZM2 -8.98A9.2 9.2 0 0 1 5.838 -7.111L3.916 -5.188A6.5 6.5 0 0 0 2 -6.185ZM-8.98 2A9.2 9.2 0 0 0 -7.111 5.838L-5.188 3.916A6.5 6.5 0 0 1 -6.185 2ZM-1 -12H1V-4H-1ZM-12 -1H-4V1H-12ZM1.742 1.742L11.967 4.141L7.463 5.563L10.137 8.236L8.236 10.137L5.563 7.463L4.141 11.967Z";
+    }
+    Path {
+        width: 26px;
+        height: 26px;
+        viewbox-x: -13;
+        viewbox-y: -13;
+        viewbox-width: 26;
+        viewbox-height: 26;
+        fill: #FFFFFF;
+        commands: "M-1.7 0A1.7 1.7 0 0 1 1.7 0A1.7 1.7 0 0 1 -1.7 0Z";
+    }
 }
 
 // Click, then press a key combination. Esc cancels, Backspace/Delete clears.
@@ -128,7 +146,7 @@ component HotkeyBox inherits Rectangle {
     border-radius: 10px;
     background: Theme.card;
     border-width: 1px;
-    border-color: root.error != "" ? Theme.orange : Theme.border;
+    border-color: root.error != "" ? Theme.warn : Theme.border;
     HorizontalLayout {
         padding: 14px;
         spacing: 14px;
@@ -139,7 +157,7 @@ component HotkeyBox inherits Rectangle {
             Hint { text: root.description; }
             if root.error != "": Text {
                 text: root.error;
-                color: Theme.orange;
+                color: Theme.warn;
                 font-size: 12px;
                 wrap: word-wrap;
             }
@@ -150,16 +168,16 @@ component HotkeyBox inherits Rectangle {
                 width: 220px;
                 height: 38px;
                 border-radius: 8px;
-                background: root.capturing ? #2B2210 : Theme.panel;
+                background: root.capturing ? Theme.accent-dim : Theme.panel;
                 border-width: 1px;
-                border-color: root.capturing ? Theme.amber : Theme.border;
+                border-color: root.capturing ? Theme.accent : Theme.border;
                 Text {
                     width: parent.width;
                     height: parent.height;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     text: root.capturing ? "Press keys… (Esc cancels)" : root.value == "" ? "Not set" : root.value;
-                    color: root.capturing ? Theme.amber : root.value == "" ? Theme.text2 : Theme.text;
+                    color: root.capturing ? Theme.accent : root.value == "" ? Theme.text2 : Theme.text;
                     font-size: root.capturing ? 12px : 14px;
                     font-weight: 600;
                 }
@@ -191,7 +209,7 @@ component HotkeyBox inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Scopular";
-    icon: @image-url("../../../assets/icon.png");
+    icon: @image-url("../../../assets/logo/png/icon-48.png");
     no-frame: true;
     background: Theme.bg;
     min-width: 960px;
@@ -288,7 +306,7 @@ export component AppWindow inherits Window {
         // ───────────── Title bar ─────────────
         Rectangle {
             height: 52px;
-            background: #0F0C08;
+            background: Theme.bar;
             TouchArea {
                 pointer-event(e) => {
                     if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
@@ -329,9 +347,9 @@ export component AppWindow inherits Window {
                         width: 132px;
                         height: 32px;
                         border-radius: 16px;
-                        background: root.enabled ? #2B2210 : Theme.panel;
+                        background: root.enabled ? Theme.accent-dim : Theme.panel;
                         border-width: 1px;
-                        border-color: root.enabled ? Theme.amber : Theme.border;
+                        border-color: root.enabled ? Theme.accent : Theme.border;
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
@@ -347,7 +365,7 @@ export component AppWindow inherits Window {
                             }
                             Text {
                                 text: root.enabled ? "Crosshair ON" : "Crosshair OFF";
-                                color: root.enabled ? Theme.amber : Theme.text2;
+                                color: root.enabled ? Theme.accent : Theme.text2;
                                 font-weight: 600;
                                 vertical-alignment: center;
                             }
@@ -380,8 +398,8 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     HorizontalLayout {
-                        WindowButton { glyph: "—"; clicked => { root.minimize(); } }
-                        WindowButton { glyph: "✕"; close: true; clicked => { root.close-to-tray(); } }
+                        WindowButton { clicked => { root.minimize(); } }
+                        WindowButton { close: true; clicked => { root.close-to-tray(); } }
                     }
                 }
             }
@@ -411,7 +429,7 @@ export component AppWindow inherits Window {
                                 Rectangle { horizontal-stretch: 1; }
                                 Text {
                                     text: "Restore built-ins";
-                                    color: rta.has-hover ? Theme.amber : Theme.text2;
+                                    color: rta.has-hover ? Theme.accent : Theme.text2;
                                     font-size: 12px;
                                     vertical-alignment: center;
                                     rta := TouchArea { mouse-cursor: pointer; clicked => { root.restore-builtins(); } }
@@ -426,7 +444,7 @@ export component AppWindow inherits Window {
                                     for p[i] in root.presets: Rectangle {
                                         height: 40px;
                                         border-radius: 7px;
-                                        background: i == root.selected ? Theme.panel : pta.has-hover ? #120E09 : transparent;
+                                        background: i == root.selected ? Theme.panel : pta.has-hover ? #0E2039 : transparent;
                                         border-width: i == root.selected ? 1px : 0px;
                                         border-color: Theme.border;
                                         HorizontalLayout {
@@ -451,12 +469,12 @@ export component AppWindow inherits Window {
                                                     width: 58px;
                                                     height: 20px;
                                                     border-radius: 10px;
-                                                    background: #2B2210;
+                                                    background: Theme.accent-dim;
                                                     Text {
                                                         width: parent.width;
                                                         height: parent.height;
                                                         text: "Default";
-                                                        color: Theme.amber;
+                                                        color: Theme.accent;
                                                         font-size: 11px;
                                                         horizontal-alignment: center;
                                                         vertical-alignment: center;
@@ -508,13 +526,15 @@ export component AppWindow inherits Window {
                         HorizontalLayout {
                             padding: 14px;
                             spacing: 14px;
-                            Rectangle {
-                                width: 220px;
-                                height: 220px;
-                                y: 0px;
-                                border-radius: 8px;
-                                clip: true;
-                                Image { source: root.preview-big; width: 220px; height: 220px; image-rendering: pixelated; }
+                            VerticalLayout {
+                                alignment: start;
+                                Rectangle {
+                                    width: 220px;
+                                    height: 220px;
+                                    border-radius: 8px;
+                                    clip: true;
+                                    Image { source: root.preview-big; width: 220px; height: 220px; image-rendering: pixelated; }
+                                }
                             }
                             VerticalLayout {
                                 spacing: 8px;
@@ -538,7 +558,7 @@ export component AppWindow inherits Window {
                                         border-radius: 5px;
                                         background: c;
                                         border-width: root.preview-bg == i ? 2px : 1px;
-                                        border-color: root.preview-bg == i ? Theme.amber : Theme.border;
+                                        border-color: root.preview-bg == i ? Theme.accent : Theme.border;
                                         TouchArea { mouse-cursor: pointer; clicked => { root.set-preview-bg(i); } }
                                     }
                                 }
@@ -579,7 +599,7 @@ export component AppWindow inherits Window {
                         Hint { text: "Changes show live on your screen and save automatically."; }
                         if root.mixed-parity: Text {
                             text: "Tip: this crosshair mixes odd and even sizes (like a 1 px dot with 2 px lines), so one part sits half a pixel off centre. Make them all odd or all even to keep it perfectly even.";
-                            color: Theme.amber;
+                            color: Theme.accent;
                             font-size: 12px;
                             wrap: word-wrap;
                         }
@@ -838,7 +858,7 @@ export component AppWindow inherits Window {
                                     model: root.running-apps;
                                     current-index <=> root.running-pick;
                                 }
-                                OButton { text: "↻"; clicked => { root.refresh-running(); } }
+                                OButton { text: "Refresh"; clicked => { root.refresh-running(); } }
                                 OButton {
                                     text: "Add";
                                     enabled: root.running-apps.length > 0;
@@ -1068,7 +1088,7 @@ export component AppWindow inherits Window {
                                     width: 44px;
                                     height: 20px;
                                     border-radius: 10px;
-                                    background: #12251C;
+                                    background: #0F3340;
                                     Text {
                                         width: parent.width;
                                         height: parent.height;
@@ -1109,15 +1129,15 @@ export component AppWindow inherits Window {
         // ───────────── Status bar ─────────────
         Rectangle {
             height: 34px;
-            background: #0F0C08;
+            background: Theme.bar;
             Rectangle { y: 0px; height: 1px; background: Theme.border; }
             HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
                 spacing: 10px;
                 Text {
-                    text: root.warning != "" ? "⚠ " + root.warning : root.notice != "" ? root.notice : root.status-line;
-                    color: root.warning != "" ? Theme.orange : root.notice != "" ? Theme.amber : Theme.text2;
+                    text: root.warning != "" ? root.warning : root.notice != "" ? root.notice : root.status-line;
+                    color: root.warning != "" ? Theme.warn : root.notice != "" ? Theme.accent : Theme.text2;
                     font-size: 12px;
                     vertical-alignment: center;
                     overflow: elide;
