@@ -216,6 +216,7 @@ impl Ctx {
         let bg = PREVIEW_BGS[*self.preview_bg.borrow()];
         let zoom = *self.preview_zoom.borrow();
         let r = render(style);
+        ui.set_mixed_parity(scopular_core::render::mixed_parity(style));
         ui.set_preview_big(image(&r.preview(bg, zoom, 220), 220, 220));
         ui.set_preview_small(image(&r.preview(bg, 1, 64), 64, 64));
         ui.set_preview_bg(*self.preview_bg.borrow() as i32);

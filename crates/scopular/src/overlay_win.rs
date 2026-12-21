@@ -472,8 +472,11 @@ impl Engine {
             let style = style.unwrap();
             let size = render::canvas_size(&style);
             let (cx, cy) = self.anchor(fg, own, &settings);
-            let m = (size as i32 - 1) / 2;
-            let pos = (cx - m, cy - m);
+            // (cx, cy) is a screen pixel's top-left corner. Odd-sized images put
+            // their middle pixel on it; even-sized ones put their middle corner
+            // on it, which is the true centre of an even-width screen.
+            let half = (size / 2) as i32;
+            let pos = (cx - half, cy - half);
             if self.drawn.map(|d| d.0) != Some(style) {
                 self.draw(&render(&style), pos);
                 self.drawn = Some((style, size));

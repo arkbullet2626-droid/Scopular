@@ -217,6 +217,7 @@ export component AppWindow inherits Window {
     in property <int> preview-bg: 0;
     in property <int> preview-zoom: 4;
     in-out property <bool> confirm-delete: false;
+    in property <bool> mixed-parity: false;
 
     // Games page
     in property <[GameItem]> games;
@@ -576,6 +577,12 @@ export component AppWindow inherits Window {
                             }
                         }
                         Hint { text: "Changes show live on your screen and save automatically."; }
+                        if root.mixed-parity: Text {
+                            text: "Tip: this crosshair mixes odd and even sizes (like a 1 px dot with 2 px lines), so one part sits half a pixel off centre. Make them all odd or all even to keep it perfectly even.";
+                            color: Theme.amber;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
                         ScrollView {
                             vertical-stretch: 1;
                             VerticalLayout {

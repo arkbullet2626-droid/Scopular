@@ -1,16 +1,18 @@
 //! Turns a [`Style`] into pixels.
 //!
-//! The output is a small square image whose exact middle pixel is the aim
-//! point. The overlay window is centred on that pixel, so the crosshair lands
-//! pixel-perfect on the game's centre.
+//! Pixel-perfect symmetry needs the centre in the right place: an odd-width
+//! line (1, 3, 5 px) can sit exactly on a centre *pixel*, but an even-width
+//! line (2, 4 px) can only be symmetric around a pixel *corner*. So every
+//! crosshair picks its centring from its main part's thickness:
 //!
-//! Unrotated rectangles are drawn without anti-aliasing so 1–2 px lines stay
-//! razor sharp. Round dots, circles and rotated shapes use anti-aliasing.
+//! - odd  → the image has an odd size and the aim point is the middle pixel;
+//! - even → the image has an even size and the aim point is the middle corner.
+//!
+//! The overlay window is then placed so that aim point lands on the screen's
+//! centre. Unrotated shapes are drawn without anti-aliasing so lines stay razor
+//! sharp; round dots, circles and rotated shapes use anti-aliasing.
 
 use crate::style::{Lines, Rgb, Style};
-use tiny_skia::{
-    Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform,
-};
 
 /// A rendered crosshair: `size` x `size` premultiplied RGBA pixels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,12 +20,20 @@ pub struct Rendered {
     pub size: u32,
     /// Premultiplied RGBA, row-major, `size * size * 4` bytes.
     pub rgba: Vec<u8>,
+    /// True when the aim point is a pixel corner (even-width crosshair).
+    pub corner: bool,
 }
 
 impl Rendered {
-    /// Index of the aim pixel on both axes.
+    /// Index of the middle pixel (for corner-centred images, the pixel just
+    /// right of / below the aim corner).
     pub fn center(&self) -> u32 {
-        (self.size - 1) / 2
+        self.size / 2
+    }
+
+    /// The aim point in image coordinates (x.5 = middle of a pixel, x.0 = a corner).
+    pub fn aim(&self) -> f32 {
+        self.size as f32 / 2.0
     }
 
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
@@ -41,28 +51,23 @@ impl Rendered {
     }
 
     /// Flattens the crosshair onto a solid background and scales it up with
-    /// nearest-neighbour so each screen pixel becomes a `zoom` x `zoom` block.
-    /// Returns straight (opaque) RGBA.
+    /// nearest-neighbour so each screen pixel becomes a `zoom` x `zoom` block,
+    /// with the aim point exactly in the middle of the output. Returns opaque RGBA.
     pub fn preview(&self, bg: Rgb, zoom: u32, out_size: u32) -> Vec<u8> {
-        let zoom = zoom.max(1);
+        let z = zoom.max(1) as f32;
+        let half_out = out_size as f32 / 2.0;
+        let aim = self.aim();
         let mut out = vec![0u8; (out_size * out_size * 4) as usize];
-        // Centre of the output maps to the centre of the aim pixel.
-        let half_out = out_size as i64 / 2;
-        let c = self.center() as i64;
-        let z = zoom as i64;
-        for oy in 0..out_size as i64 {
-            for ox in 0..out_size as i64 {
-                // Which source pixel lands here (floor division so negatives work).
-                let sx = c + (ox - half_out + z / 2).div_euclid(z);
-                let sy = c + (oy - half_out + z / 2).div_euclid(z);
-                let src = if sx >= 0 && sy >= 0 && (sx as u32) < self.size && (sy as u32) < self.size {
-                    self.pixel(sx as u32, sy as u32)
-                } else {
-                    [0, 0, 0, 0]
-                };
+        let src_index = |o: u32| ((o as f32 + 0.5 - half_out) / z + aim).floor() as i64;
+        for oy in 0..out_size {
+            let sy = src_index(oy);
+            for ox in 0..out_size {
+                let sx = src_index(ox);
+                let inside = sx >= 0 && sy >= 0 && (sx as u32) < self.size && (sy as u32) < self.size;
+                let src = if inside { self.pixel(sx as u32, sy as u32) } else { [0, 0, 0, 0] };
                 let a = src[3] as u32;
                 let blend = |s: u8, b: u8| (s as u32 + (b as u32 * (255 - a) + 127) / 255).min(255) as u8;
-                let i = ((oy * out_size as i64 + ox) * 4) as usize;
+                let i = ((oy * out_size + ox) * 4) as usize;
                 out[i] = blend(src[0], bg.r);
                 out[i + 1] = blend(src[1], bg.g);
                 out[i + 2] = blend(src[2], bg.b);
@@ -71,6 +76,37 @@ impl Rendered {
         }
         out
     }
+}
+
+/// Should this crosshair be centred on a pixel corner? On an even-width screen
+/// (1920, 2560…) the corner between the four middle pixels is the true centre,
+/// and that's where games draw their own crosshair. Lines with an odd
+/// thickness can't be centred there without blurring, so those use the middle
+/// pixel instead. Decided by inner lines, else outer lines, else the dot.
+pub fn corner_centered(style: &Style) -> bool {
+    let on = |l: &Lines| l.enabled && l.length > 0 && (l.arms.top || l.arms.bottom || l.arms.left || l.arms.right);
+    if on(&style.inner) {
+        style.inner.thickness.is_multiple_of(2)
+    } else if on(&style.outer) {
+        style.outer.thickness.is_multiple_of(2)
+    } else if style.dot.enabled {
+        // Round dots are anti-aliased, so they can sit on the corner at any size.
+        style.dot.round || style.dot.size.is_multiple_of(2)
+    } else {
+        // Circle only: also free to use the corner, the screen's true centre.
+        true
+    }
+}
+
+/// True when some part has the other odd/even thickness than the main part,
+/// so it can't be perfectly centred (the designer shows a tip).
+pub fn mixed_parity(style: &Style) -> bool {
+    let corner = corner_centered(style);
+    let odd_even = |w: u32| w.is_multiple_of(2) != corner;
+    let on = |l: &Lines| l.enabled && l.length > 0;
+    (on(&style.inner) && odd_even(style.inner.thickness))
+        || (on(&style.outer) && odd_even(style.outer.thickness))
+        || (style.dot.enabled && !style.dot.round && odd_even(style.dot.size))
 }
 
 /// The furthest any drawn pixel can be from the centre, before rotation.
@@ -95,90 +131,226 @@ fn extent(style: &Style) -> f32 {
     r
 }
 
-/// Side length of the overlay image for this style (always odd).
+/// Side length of the overlay image: odd for pixel-centred crosshairs, even
+/// for corner-centred ones.
 pub fn canvas_size(style: &Style) -> u32 {
     let mut r = extent(style);
     if style.rotation != 0.0 {
         r *= std::f32::consts::SQRT_2;
     }
     let half = r.ceil() as u32 + 2;
-    half * 2 + 1
+    if corner_centered(style) { half * 2 } else { half * 2 + 1 }
 }
 
+/// One shape to draw. Rectangles are in image coordinates (before rotation);
+/// discs and rings are always centred on the aim point.
+#[derive(Clone, Copy)]
+enum Shape {
+    Rect { x: f32, y: f32, w: f32, h: f32 },
+    Disc { r: f32 },
+    Ring { r: f32, w: f32 },
+}
+
+/// A tiny rasterizer whose anti-aliasing is mirror-symmetric by construction:
+/// coverage comes from exact area (axis-aligned rectangles) or from an 8x8
+/// grid of samples placed symmetrically in each pixel. That's what makes a
+/// round dot or a rotated X look identical on every side.
+struct Raster {
+    n: u32,
+    c: f32,
+    /// cos/sin of the rotation, if any.
+    rot: Option<(f32, f32)>,
+}
+
+const SS: u32 = 8;
+
+impl Raster {
+    fn expand(shape: Shape, o: f32) -> Shape {
+        match shape {
+            Shape::Rect { x, y, w, h } => Shape::Rect { x: x - o, y: y - o, w: w + 2.0 * o, h: h + 2.0 * o },
+            Shape::Disc { r } => Shape::Disc { r: r + o },
+            Shape::Ring { r, w } => Shape::Ring { r, w: w + 2.0 * o },
+        }
+    }
+
+    /// Is the (already un-rotated) point inside the shape?
+    fn inside(&self, shape: Shape, x: f32, y: f32) -> bool {
+        match shape {
+            Shape::Rect { x: rx, y: ry, w, h } => x >= rx && x < rx + w && y >= ry && y < ry + h,
+            Shape::Disc { r } => {
+                let (dx, dy) = (x - self.c, y - self.c);
+                dx * dx + dy * dy <= r * r
+            }
+            Shape::Ring { r, w } => {
+                let (dx, dy) = (x - self.c, y - self.c);
+                let d2 = dx * dx + dy * dy;
+                let (lo, hi) = ((r - w / 2.0).max(0.0), r + w / 2.0);
+                d2 >= lo * lo && d2 <= hi * hi
+            }
+        }
+    }
+
+    /// Pixel bounds (inclusive start, exclusive end) the shape can touch.
+    fn bounds(&self, shape: Shape) -> (u32, u32, u32, u32) {
+        let (x0, y0, x1, y1) = match (shape, self.rot) {
+            (Shape::Rect { x, y, w, h }, None) => (x, y, x + w, y + h),
+            (Shape::Rect { x, y, w, h }, Some(_)) => {
+                // Any rotation about c stays within the circle through the far corner.
+                let far = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)]
+                    .iter()
+                    .map(|(px, py)| ((px - self.c).powi(2) + (py - self.c).powi(2)).sqrt())
+                    .fold(0.0f32, f32::max);
+                (self.c - far, self.c - far, self.c + far, self.c + far)
+            }
+            (Shape::Disc { r }, _) => (self.c - r, self.c - r, self.c + r, self.c + r),
+            (Shape::Ring { r, w }, _) => {
+                let e = r + w / 2.0;
+                (self.c - e, self.c - e, self.c + e, self.c + e)
+            }
+        };
+        let clamp = |v: f32| v.max(0.0).min(self.n as f32);
+        (
+            clamp(x0.floor() - 1.0) as u32,
+            clamp(y0.floor() - 1.0) as u32,
+            clamp(x1.ceil() + 1.0) as u32,
+            clamp(y1.ceil() + 1.0) as u32,
+        )
+    }
+
+    /// Fraction of pixel (px, py) covered by the shape, 0..=1.
+    fn coverage(&self, shape: Shape, px: u32, py: u32) -> f32 {
+        let (fx, fy) = (px as f32, py as f32);
+        match (shape, self.rot) {
+            // Exact overlap area: crisp edges for whole-pixel rectangles.
+            (Shape::Rect { x, y, w, h }, None) => {
+                let ox = ((x + w).min(fx + 1.0) - x.max(fx)).max(0.0);
+                let oy = ((y + h).min(fy + 1.0) - y.max(fy)).max(0.0);
+                ox * oy
+            }
+            _ => {
+                // Quick answer far from any edge (distance of pixel centre).
+                if let Shape::Disc { .. } | Shape::Ring { .. } = shape {
+                    let (dx, dy) = (fx + 0.5 - self.c, fy + 0.5 - self.c);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    let edges: &[f32] = &match shape {
+                        Shape::Disc { r } => [r, r],
+                        Shape::Ring { r, w } => [(r - w / 2.0).max(0.0), r + w / 2.0],
+                        _ => unreachable!(),
+                    };
+                    if edges.iter().all(|e| (d - e).abs() > 0.75) {
+                        return if self.inside(shape, fx + 0.5, fy + 0.5) { 1.0 } else { 0.0 };
+                    }
+                }
+                // Same shortcut for rotated rectangles, measured in the rectangle's own frame.
+                if let (Shape::Rect { x, y, w, h }, Some((cos, sin))) = (shape, self.rot) {
+                    let (dx, dy) = (fx + 0.5 - self.c, fy + 0.5 - self.c);
+                    let (qx, qy) = (self.c + dx * cos + dy * sin, self.c - dx * sin + dy * cos);
+                    let ex = (x - qx).max(qx - (x + w));
+                    let ey = (y - qy).max(qy - (y + h));
+                    if ex.max(ey) > 0.75 {
+                        return 0.0;
+                    }
+                    if ex < -0.75 && ey < -0.75 {
+                        return 1.0;
+                    }
+                }
+                let mut hits = 0u32;
+                for j in 0..SS {
+                    for i in 0..SS {
+                        let sx = fx + (i as f32 + 0.5) / SS as f32;
+                        let sy = fy + (j as f32 + 0.5) / SS as f32;
+                        let (qx, qy) = match self.rot {
+                            // Rotate the sample backwards instead of the shape forwards.
+                            Some((cos, sin)) => {
+                                let (dx, dy) = (sx - self.c, sy - self.c);
+                                (self.c + dx * cos + dy * sin, self.c - dx * sin + dy * cos)
+                            }
+                            None => (sx, sy),
+                        };
+                        if self.inside(shape, qx, qy) {
+                            hits += 1;
+                        }
+                    }
+                }
+                hits as f32 / (SS * SS) as f32
+            }
+        }
+    }
+}
+
+/// The three layers being drawn: the coloured fill (premultiplied RGBA),
+/// where the fill is, and where the outline is.
 struct Layers {
-    fill: Pixmap,
-    fill_cov: Pixmap,
-    outline_cov: Pixmap,
+    raster: Raster,
+    fill: Vec<[f32; 4]>,
+    fill_cov: Vec<f32>,
+    outline_cov: Vec<f32>,
 }
 
-fn paint(rgb: Rgb, alpha: f32, aa: bool) -> Paint<'static> {
-    let mut p = Paint::default();
-    p.set_color(Color::from_rgba8(rgb.r, rgb.g, rgb.b, (alpha.clamp(0.0, 1.0) * 255.0).round() as u8));
-    p.anti_alias = aa;
-    p
-}
-
-#[allow(clippy::too_many_arguments)]
 impl Layers {
-    /// Fills a rectangle on all three layers. `o` is the outline thickness (0 = none).
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, rgb: Rgb, alpha: f32, o: f32, t: Transform, aa: bool) {
-        if let Some(r) = Rect::from_xywh(x, y, w, h) {
-            self.fill.fill_rect(r, &paint(rgb, alpha, aa), t, None);
-            self.fill_cov.fill_rect(r, &paint(Rgb::new(255, 255, 255), 1.0, aa), t, None);
-        }
-        if o > 0.0 {
-            if let Some(r) = Rect::from_xywh(x - o, y - o, w + 2.0 * o, h + 2.0 * o) {
-                self.outline_cov.fill_rect(r, &paint(Rgb::new(255, 255, 255), 1.0, aa), t, None);
-            }
-        }
+    fn new(raster: Raster) -> Self {
+        let len = (raster.n * raster.n) as usize;
+        Layers { raster, fill: vec![[0.0; 4]; len], fill_cov: vec![0.0; len], outline_cov: vec![0.0; len] }
     }
 
-    fn disc(&mut self, cx: f32, cy: f32, radius: f32, rgb: Rgb, alpha: f32, o: f32, t: Transform) {
-        if let Some(p) = PathBuilder::from_circle(cx, cy, radius) {
-            self.fill.fill_path(&p, &paint(rgb, alpha, true), FillRule::Winding, t, None);
-            self.fill_cov.fill_path(&p, &paint(Rgb::new(255, 255, 255), 1.0, true), FillRule::Winding, t, None);
-        }
-        if o > 0.0 {
-            if let Some(p) = PathBuilder::from_circle(cx, cy, radius + o) {
-                self.outline_cov.fill_path(&p, &paint(Rgb::new(255, 255, 255), 1.0, true), FillRule::Winding, t, None);
+    /// Draws one shape in `rgb` at `alpha`, plus its outline coverage of width `o`.
+    fn add(&mut self, shape: Shape, rgb: Rgb, alpha: f32, o: f32) {
+        let n = self.raster.n;
+        let (x0, y0, x1, y1) = self.raster.bounds(shape);
+        let col = [rgb.r as f32 / 255.0, rgb.g as f32 / 255.0, rgb.b as f32 / 255.0];
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let cov = self.raster.coverage(shape, px, py);
+                if cov <= 0.0 {
+                    continue;
+                }
+                let i = (py * n + px) as usize;
+                let a = (alpha * cov).clamp(0.0, 1.0);
+                let f = &mut self.fill[i];
+                let keep = 1.0 - a;
+                *f = [col[0] * a + f[0] * keep, col[1] * a + f[1] * keep, col[2] * a + f[2] * keep, a + f[3] * keep];
+                self.fill_cov[i] = cov + self.fill_cov[i] * (1.0 - cov);
             }
         }
-    }
-
-    fn ring(&mut self, cx: f32, cy: f32, radius: f32, width: f32, rgb: Rgb, alpha: f32, o: f32, t: Transform) {
-        let Some(p) = PathBuilder::from_circle(cx, cy, radius) else { return };
-        let stroke = Stroke { width, ..Stroke::default() };
-        self.fill.stroke_path(&p, &paint(rgb, alpha, true), &stroke, t, None);
-        self.fill_cov.stroke_path(&p, &paint(Rgb::new(255, 255, 255), 1.0, true), &stroke, t, None);
         if o > 0.0 {
-            let wide = Stroke { width: width + 2.0 * o, ..Stroke::default() };
-            self.outline_cov.stroke_path(&p, &paint(Rgb::new(255, 255, 255), 1.0, true), &wide, t, None);
+            let wide = Raster::expand(shape, o);
+            let (x0, y0, x1, y1) = self.raster.bounds(wide);
+            for py in y0..y1 {
+                for px in x0..x1 {
+                    let cov = self.raster.coverage(wide, px, py);
+                    let i = (py * n + px) as usize;
+                    self.outline_cov[i] = cov + self.outline_cov[i] * (1.0 - cov);
+                }
+            }
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_lines(layers: &mut Layers, l: &Lines, m: f32, rgb: Rgb, alpha: f32, o: f32, t: Transform, aa: bool) {
+/// Adds the four arms around the aim point `c`. `k` is 0.5 when the aim point
+/// is a pixel centre (the centre pixel itself stays clear) and 0 at a corner.
+fn draw_lines(layers: &mut Layers, l: &Lines, c: f32, k: f32, rgb: Rgb, alpha: f32, o: f32) {
     if !l.enabled || l.length == 0 {
         return;
     }
     let th = l.thickness as f32;
     let len = l.length as f32;
     let gap = l.gap as f32;
-    // Even thickness can't be centred on one pixel; it leans right/down by half
-    // a pixel, the same convention Valorant and CS2 use.
-    let start = m - ((l.thickness - 1) / 2) as f32;
+    // Exactly centred when the thickness matches the centring; otherwise it
+    // leans up/left by half a pixel (the designer warns about that case).
+    let across = (c - th / 2.0).floor();
+    let near = c + k + gap; // first pixel edge of the right / bottom arm
+    let far = c - k - gap - len; // first pixel edge of the left / top arm
     if l.arms.right {
-        layers.rect(m + 1.0 + gap, start, len, th, rgb, alpha, o, t, aa);
+        layers.add(Shape::Rect { x: near, y: across, w: len, h: th }, rgb, alpha, o);
     }
     if l.arms.left {
-        layers.rect(m - gap - len, start, len, th, rgb, alpha, o, t, aa);
+        layers.add(Shape::Rect { x: far, y: across, w: len, h: th }, rgb, alpha, o);
     }
     if l.arms.bottom {
-        layers.rect(start, m + 1.0 + gap, th, len, rgb, alpha, o, t, aa);
+        layers.add(Shape::Rect { x: across, y: near, w: th, h: len }, rgb, alpha, o);
     }
     if l.arms.top {
-        layers.rect(start, m - gap - len, th, len, rgb, alpha, o, t, aa);
+        layers.add(Shape::Rect { x: across, y: far, w: th, h: len }, rgb, alpha, o);
     }
 }
 
@@ -186,54 +358,52 @@ fn draw_lines(layers: &mut Layers, l: &Lines, m: f32, rgb: Rgb, alpha: f32, o: f
 pub fn render(style: &Style) -> Rendered {
     let style = style.sanitized();
     let size = canvas_size(&style);
-    let new = || Pixmap::new(size, size).expect("canvas size is always > 0");
-    let mut layers = Layers { fill: new(), fill_cov: new(), outline_cov: new() };
-
-    let m = ((size - 1) / 2) as f32; // top-left corner of the aim pixel
-    let c = m + 0.5; // exact centre of the aim pixel
-    let rotated = style.rotation != 0.0;
-    let t = if rotated { Transform::from_rotate_at(style.rotation, c, c) } else { Transform::identity() };
-    let aa = rotated;
+    let corner = corner_centered(&style);
+    let c = size as f32 / 2.0; // the aim point (pixel centre or corner)
+    let k = if corner { 0.0 } else { 0.5 };
+    let rot = (style.rotation != 0.0).then(|| {
+        let r = style.rotation.to_radians();
+        (r.cos(), r.sin())
+    });
+    let mut layers = Layers::new(Raster { n: size, c, rot });
     let o = if style.outline.enabled { style.outline.thickness as f32 } else { 0.0 };
     let g = style.opacity;
 
     if style.circle.enabled {
         let ci = &style.circle;
-        layers.ring(c, c, ci.radius as f32, ci.thickness as f32, style.color, ci.opacity * g, o, t);
+        layers.add(Shape::Ring { r: ci.radius as f32, w: ci.thickness as f32 }, style.color, ci.opacity * g, o);
     }
-    draw_lines(&mut layers, &style.outer, m, style.color, style.outer.opacity * g, o, t, aa);
-    draw_lines(&mut layers, &style.inner, m, style.color, style.inner.opacity * g, o, t, aa);
+    draw_lines(&mut layers, &style.outer, c, k, style.color, style.outer.opacity * g, o);
+    draw_lines(&mut layers, &style.inner, c, k, style.color, style.inner.opacity * g, o);
     if style.dot.enabled {
         let d = &style.dot;
-        if d.round {
-            layers.disc(c, c, d.size as f32 / 2.0, style.color, d.opacity * g, o, t);
+        let shape = if d.round {
+            Shape::Disc { r: d.size as f32 / 2.0 }
         } else {
-            let start = m - ((d.size - 1) / 2) as f32;
-            layers.rect(start, start, d.size as f32, d.size as f32, style.color, d.opacity * g, o, t, aa);
-        }
+            let start = (c - d.size as f32 / 2.0).floor();
+            Shape::Rect { x: start, y: start, w: d.size as f32, h: d.size as f32 }
+        };
+        layers.add(shape, style.color, d.opacity * g, o);
     }
 
     // Combine: fill drawn over the outline, with the outline cut away wherever
     // the fill sits so a see-through fill never shows the outline beneath it.
     let ol = style.outline;
     let ol_alpha = if style.outline.enabled { ol.opacity * g } else { 0.0 };
-    let fill = layers.fill.data();
-    let fill_cov = layers.fill_cov.data();
-    let out_cov = layers.outline_cov.data();
-    let mut rgba = vec![0u8; fill.len()];
-    for i in (0..fill.len()).step_by(4) {
-        let fc = fill_cov[i + 3] as f32 / 255.0;
-        let oc = out_cov[i + 3] as f32 / 255.0;
-        let oa = oc * (1.0 - fc) * ol_alpha;
-        let fa = fill[i + 3] as f32 / 255.0;
-        let under = oa * (1.0 - fa);
-        let mix = |f: u8, o: u8| (f as f32 + o as f32 * under).round().min(255.0) as u8;
-        rgba[i] = mix(fill[i], ol.color.r);
-        rgba[i + 1] = mix(fill[i + 1], ol.color.g);
-        rgba[i + 2] = mix(fill[i + 2], ol.color.b);
-        rgba[i + 3] = ((fa + under) * 255.0).round().min(255.0) as u8;
+    let olc = [ol.color.r as f32 / 255.0, ol.color.g as f32 / 255.0, ol.color.b as f32 / 255.0];
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    let to8 = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+    for i in 0..(size * size) as usize {
+        let f = layers.fill[i];
+        let oa = layers.outline_cov[i] * (1.0 - layers.fill_cov[i]) * ol_alpha;
+        let under = oa * (1.0 - f[3]);
+        let j = i * 4;
+        rgba[j] = to8(f[0] + olc[0] * under);
+        rgba[j + 1] = to8(f[1] + olc[1] * under);
+        rgba[j + 2] = to8(f[2] + olc[2] * under);
+        rgba[j + 3] = to8(f[3] + under);
     }
-    Rendered { size, rgba }
+    Rendered { size, rgba, corner }
 }
 
 #[cfg(test)]
@@ -248,14 +418,128 @@ mod tests {
     }
 
     #[test]
-    fn canvas_is_odd_and_fits() {
-        for len in [0, 1, 7, 50, 100] {
+    fn canvas_parity_follows_thickness() {
+        for th in 1..=8u32 {
             let mut s = Style::default();
-            s.inner.length = len;
-            let n = canvas_size(&s);
-            assert_eq!(n % 2, 1);
-            assert!(n >= 3);
+            s.inner.thickness = th;
+            let r = render(&s);
+            assert_eq!(r.corner, th % 2 == 0);
+            assert_eq!(r.size % 2, if th % 2 == 0 { 0 } else { 1 }, "thickness {th}");
         }
+    }
+
+    /// Every pixel matches its mirror image left/right, top/bottom and
+    /// across the diagonal (allowing `tol` of anti-aliasing noise).
+    fn assert_symmetric(r: &Rendered, tol: u8, what: &str) {
+        let n = r.size;
+        for y in 0..n {
+            for x in 0..n {
+                let p = r.pixel(x, y);
+                for (mx, my, kind) in [(n - 1 - x, y, "left/right"), (x, n - 1 - y, "up/down"), (y, x, "diagonal")] {
+                    let q = r.pixel(mx, my);
+                    for ch in 0..4 {
+                        assert!(
+                            p[ch].abs_diff(q[ch]) <= tol,
+                            "{what}: not {kind} symmetric at ({x},{y}) {p:?} vs ({mx},{my}) {q:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_size_combination_is_perfectly_symmetric() {
+        for th in 1..=6u32 {
+            for gap in 0..=5u32 {
+                for len in [1u32, 2, 3, 6, 11] {
+                    for outline in [false, true] {
+                        for with_dot in [false, true] {
+                            let mut s = Style::default();
+                            s.inner = Lines { enabled: true, length: len, thickness: th, gap, opacity: 1.0, arms: Arms::default() };
+                            s.outer = Lines { enabled: true, length: 3, thickness: th, gap: gap + len + 3, opacity: 0.5, arms: Arms::default() };
+                            // Same odd/even as the lines so it can sit dead centre.
+                            s.dot = Dot { enabled: with_dot, size: th, round: false, opacity: 1.0 };
+                            s.circle = Circle { enabled: true, radius: gap + len + 8, thickness: 1, opacity: 0.8 };
+                            s.outline.enabled = outline;
+                            let what = format!("th {th} gap {gap} len {len} outline {outline} dot {with_dot}");
+                            assert!(!mixed_parity(&s), "{what}");
+                            assert_symmetric(&render(&s), 0, &what);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dots_alone_are_symmetric() {
+        for size in 1..=8u32 {
+            for round in [false, true] {
+                let mut s = Style::default();
+                s.inner.enabled = false;
+                s.dot = Dot { enabled: true, size, round, opacity: 1.0 };
+                assert_symmetric(&render(&s), 0, &format!("dot {size} round {round}"));
+            }
+        }
+    }
+
+    #[test]
+    fn built_in_crosshairs_are_symmetric() {
+        for (id, _, style) in crate::presets::builtin() {
+            assert!(!mixed_parity(&style), "{id} mixes odd and even sizes");
+            let a = style.inner.arms;
+            if a.top && a.bottom && a.left && a.right {
+                assert_symmetric(&render(&style), 0, id);
+            } else {
+                let r = render(&style);
+                let n = r.size;
+                for y in 0..n {
+                    for x in 0..n {
+                        assert_eq!(r.pixel(x, y), r.pixel(n - 1 - x, y), "{id} left/right");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn t_shape_is_still_left_right_symmetric() {
+        let mut s = plain();
+        s.inner.arms.top = false;
+        let r = render(&s);
+        let n = r.size;
+        for y in 0..n {
+            for x in 0..n {
+                assert_eq!(r.pixel(x, y), r.pixel(n - 1 - x, y));
+            }
+        }
+    }
+
+    #[test]
+    fn round_shapes_sit_on_the_true_centre() {
+        for size in 1..=9u32 {
+            let mut s = Style::default();
+            s.inner.enabled = false;
+            s.dot = Dot { enabled: true, size, round: true, opacity: 1.0 };
+            assert!(render(&s).corner, "round dot {size}");
+        }
+        let mut s = Style::default();
+        s.inner.enabled = false;
+        s.circle.enabled = true;
+        assert!(render(&s).corner, "circle only");
+    }
+
+    #[test]
+    fn mixed_parity_is_detected() {
+        let mut s = Style::default(); // 2 px lines
+        s.dot = Dot { enabled: true, size: 1, round: false, opacity: 1.0 };
+        assert!(mixed_parity(&s));
+        s.dot.size = 2;
+        assert!(!mixed_parity(&s));
+        s.dot.round = true;
+        s.dot.size = 3;
+        assert!(!mixed_parity(&s), "round dots are anti-aliased, so they always centre");
     }
 
     #[test]
