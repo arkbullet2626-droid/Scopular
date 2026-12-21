@@ -31,6 +31,27 @@ jobs:
         run: cargo test -p scopular -- --ignored --nocapture
       - name: Build release exe
         run: cargo build --release -p scopular
+      - name: Screenshots
+        if: github.ref != 'refs/heads/main'
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          Add-Type 'using System;using System.Runtime.InteropServices;public class M{[DllImport("user32.dll")]public static extern bool SetProcessDPIAware();[DllImport("user32.dll")]public static extern void mouse_event(uint f,uint x,uint y,uint d,int e);[DllImport("user32.dll")]public static extern IntPtr FindWindow(string c,string n);[DllImport("user32.dll")]public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int t,bool r);public struct R{public int l,t,r,b;}[DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr h,out R r);}'
+          [M]::SetProcessDPIAware() | Out-Null
+          mkdir shots | Out-Null
+          function Shot($n){ $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $i.Save("$pwd\shots\$n.png") }
+          function Click($x,$y){ [System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point $x,$y; Start-Sleep -m 150; [M]::mouse_event(2,0,0,0,0); [M]::mouse_event(4,0,0,0,0); Start-Sleep -m 900 }
+          $p=Start-Process target\release\Scopular.exe -PassThru; Start-Sleep 6
+          $p.Refresh(); $h=$p.MainWindowHandle; "handle $h"
+          [M]::MoveWindow($h,0,0,1000,700,$true) | Out-Null; Start-Sleep 1
+          $r=New-Object M+R; [M]::GetWindowRect($h,[ref]$r) | Out-Null; "rect $($r.l) $($r.t) $($r.r) $($r.b)"
+          Shot presets; Click 256 24; Shot design; Click 327 24; Click 960 134; Shot games; Click 402 24; Shot hotkeys; Click 484 24; Shot settings
+          Stop-Process $p
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: shots
+          path: shots
       - uses: actions/upload-artifact@v4
         with:
           name: scopular-windows
