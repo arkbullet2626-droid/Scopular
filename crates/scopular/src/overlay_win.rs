@@ -694,8 +694,9 @@ mod desktop_test {
         unsafe {
             let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             let (cx, cy) = (w / 2, h / 2);
+            const SS_NOTIFY: u32 = 0x100; // plain STATIC windows let clicks fall through
             let game = CreateWindowExW(
-                WS_EX_TOPMOST, wide("STATIC").as_ptr(), wide("Test game").as_ptr(), WS_POPUP | WS_VISIBLE,
+                WS_EX_TOPMOST, wide("STATIC").as_ptr(), wide("Test game").as_ptr(), WS_POPUP | WS_VISIBLE | SS_NOTIFY,
                 0, 0, w, h, null_mut(), null_mut(), GetModuleHandleW(null()), null(),
             );
             wait(500, || false);
