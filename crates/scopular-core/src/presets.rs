@@ -3,9 +3,6 @@
 use crate::pixels::PixelGrid;
 use crate::style::*;
 
-/// Ids of the library crosshairs a new user starts with.
-pub const STARTERS: &[&str] = &["classic", "dot", "plus-dot", "circle-dot"];
-
 /// The crosshair library shown on the Presets tab. `(id, name, style)`.
 pub fn builtin() -> Vec<(&'static str, &'static str, Style)> {
     let green = Rgb::new(0, 255, 0);
@@ -304,7 +301,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn library_ids_and_names_are_unique_and_starters_exist() {
+    fn library_ids_and_names_are_unique() {
         let lib = builtin();
         for (i, a) in lib.iter().enumerate() {
             assert!(!a.2.is_empty(), "{} draws nothing", a.0);
@@ -313,6 +310,5 @@ mod tests {
                 assert!(a.0 != b.0 && a.1 != b.1 && a.2 != b.2, "{} duplicates {}", a.0, b.0);
             }
         }
-        assert!(STARTERS.iter().all(|s| lib.iter().any(|l| l.0 == *s)));
     }
 }

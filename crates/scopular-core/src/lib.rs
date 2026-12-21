@@ -5,9 +5,11 @@
 
 pub mod config;
 pub mod hotkey;
+pub mod import;
 pub mod pixels;
 pub mod presets;
 pub mod render;
+pub mod share;
 pub mod style;
 
 pub use config::{Config, Crosshair, GameProfile, Resolved};

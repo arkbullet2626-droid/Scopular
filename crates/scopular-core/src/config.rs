@@ -6,8 +6,13 @@ use crate::style::Style;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
 
-pub const CONFIG_VERSION: u32 = 1;
+/// 2: library crosshairs are no longer copied into the user's list.
+pub const CONFIG_VERSION: u32 = 2;
+
+/// Ids of library crosshairs start with this; they are never saved.
+const LIBRARY_PREFIX: &str = "lib:";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,6 +26,21 @@ impl Default for Crosshair {
     fn default() -> Self {
         Self { id: new_id("xh"), name: "Crosshair".into(), style: Style::default() }
     }
+}
+
+/// The ready-made crosshairs. Read-only: changing one makes a copy.
+pub fn library() -> &'static [Crosshair] {
+    static LIBRARY: OnceLock<Vec<Crosshair>> = OnceLock::new();
+    LIBRARY.get_or_init(|| {
+        presets::builtin()
+            .into_iter()
+            .map(|(id, name, style)| Crosshair { id: format!("{LIBRARY_PREFIX}{id}"), name: name.into(), style })
+            .collect()
+    })
+}
+
+pub fn is_library(id: &str) -> bool {
+    id.starts_with(LIBRARY_PREFIX)
 }
 
 /// Per-game behaviour, matched on the focused window's exe name.
@@ -103,6 +123,7 @@ pub struct Config {
     pub enabled: bool,
     /// The default crosshair (used when no game profile picks one).
     pub active: String,
+    /// The crosshairs the user made or imported.
     pub crosshairs: Vec<Crosshair>,
     pub profiles: Vec<GameProfile>,
     pub hotkeys: Hotkeys,
@@ -111,16 +132,11 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let crosshairs: Vec<Crosshair> = presets::builtin()
-            .into_iter()
-            .filter(|(id, ..)| presets::STARTERS.contains(id))
-            .map(|(id, name, style)| Crosshair { id: id.into(), name: name.into(), style })
-            .collect();
         Self {
             version: CONFIG_VERSION,
             enabled: true,
-            active: crosshairs[0].id.clone(),
-            crosshairs,
+            active: library()[0].id.clone(),
+            crosshairs: Vec::new(),
             profiles: Vec::new(),
             hotkeys: Hotkeys::default(),
             settings: Settings::default(),
@@ -166,12 +182,27 @@ fn exe_eq(pattern: &str, exe: &str) -> bool {
 }
 
 impl Config {
+    /// Finds one of the user's crosshairs or a library one.
     pub fn crosshair(&self, id: &str) -> Option<&Crosshair> {
-        self.crosshairs.iter().find(|c| c.id == id)
+        self.crosshairs.iter().chain(library()).find(|c| c.id == id)
     }
 
-    pub fn crosshair_mut(&mut self, id: &str) -> Option<&mut Crosshair> {
-        self.crosshairs.iter_mut().find(|c| c.id == id)
+    /// The active crosshair, ready to change. A library crosshair is first
+    /// copied into the user's list, so the library itself never changes.
+    pub fn active_mut(&mut self) -> &mut Crosshair {
+        if !self.crosshairs.iter().any(|c| c.id == self.active) {
+            let src = self.crosshair(&self.active).unwrap_or(&library()[0]);
+            let copy = Crosshair { id: new_id("xh"), name: format!("My {}", src.name), style: src.style };
+            self.add(copy);
+        }
+        let i = self.crosshairs.iter().position(|c| c.id == self.active).expect("active is in the list");
+        &mut self.crosshairs[i]
+    }
+
+    /// Adds a crosshair to the user's list and makes it the active one.
+    pub fn add(&mut self, c: Crosshair) {
+        self.active = c.id.clone();
+        self.crosshairs.push(c);
     }
 
     pub fn profile_for(&self, exe: &str) -> Option<&GameProfile> {
@@ -194,14 +225,12 @@ impl Config {
         Resolved { visible, crosshair_id, profile: profile.map(|p| p.name.clone()) }
     }
 
-    /// Steps to the next (`+1`) or previous (`-1`) crosshair. If the focused
-    /// game's profile has its own crosshair, that one is changed, so cycling
-    /// in-game always changes what you see. Returns the new crosshair's name.
-    pub fn cycle(&mut self, focused_exe: Option<&str>, step: i32) -> Option<String> {
-        if self.crosshairs.is_empty() {
-            return None;
-        }
-        let n = self.crosshairs.len() as i32;
+    /// Steps to the next (`+1`) or previous (`-1`) crosshair, in the order of
+    /// the Presets tab. Your own crosshairs and the library each loop on their
+    /// own, unless you have just one of your own. If the focused game's profile
+    /// has its own crosshair, that one is changed, so cycling in-game always
+    /// changes what you see.
+    pub fn cycle(&mut self, focused_exe: Option<&str>, step: i32) {
         let profile_idx = focused_exe.and_then(|e| {
             self.profiles.iter().position(|p| exe_eq(&p.exe, e) && p.crosshair.is_some())
         });
@@ -209,25 +238,27 @@ impl Config {
             Some(i) => self.profiles[i].crosshair.clone().unwrap_or_default(),
             None => self.active.clone(),
         };
-        let pos = self.crosshairs.iter().position(|c| c.id == current).unwrap_or(0) as i32;
-        let next = &self.crosshairs[(pos + step).rem_euclid(n) as usize];
-        let (id, name) = (next.id.clone(), next.name.clone());
+        let list: Vec<&Crosshair> = if is_library(&current) {
+            library().iter().collect()
+        } else if self.crosshairs.len() > 1 {
+            self.crosshairs.iter().collect()
+        } else {
+            self.crosshairs.iter().chain(library()).collect()
+        };
+        let pos = list.iter().position(|c| c.id == current).unwrap_or(0) as i32;
+        let id = list[(pos + step).rem_euclid(list.len() as i32) as usize].id.clone();
         match profile_idx {
             Some(i) => self.profiles[i].crosshair = Some(id),
             None => self.active = id,
         }
-        Some(name)
     }
 
     /// Repairs anything a hand edit or older version could have broken.
     pub fn sanitize(&mut self) {
-        self.version = CONFIG_VERSION;
-        if self.crosshairs.is_empty() {
-            self.crosshairs = Config::default().crosshairs;
-        }
+        let old_version = std::mem::replace(&mut self.version, CONFIG_VERSION);
         let mut seen = std::collections::HashSet::new();
         for c in &mut self.crosshairs {
-            if c.id.is_empty() || !seen.insert(c.id.clone()) {
+            if c.id.is_empty() || is_library(&c.id) || !seen.insert(c.id.clone()) {
                 c.id = new_id("xh");
                 seen.insert(c.id.clone());
             }
@@ -236,10 +267,13 @@ impl Config {
             }
             c.style = c.style.sanitized();
         }
-        if self.crosshair(&self.active).is_none() {
-            self.active = self.crosshairs[0].id.clone();
+        if old_version < 2 {
+            self.drop_library_copies();
         }
-        let ids: std::collections::HashSet<String> = self.crosshairs.iter().map(|c| c.id.clone()).collect();
+        if self.crosshair(&self.active).is_none() {
+            self.active = library()[0].id.clone();
+        }
+        let ids: std::collections::HashSet<String> = self.crosshairs.iter().chain(library()).map(|c| c.id.clone()).collect();
         let mut seen = std::collections::HashSet::new();
         for p in &mut self.profiles {
             if p.id.is_empty() || !seen.insert(p.id.clone()) {
@@ -254,28 +288,32 @@ impl Config {
         self.settings.offset_y = self.settings.offset_y.clamp(-500, 500);
     }
 
-    /// Makes a library crosshair the default, adding it to the user's list
-    /// unless an identical one is already there.
-    pub fn use_library(&mut self, name: &str, style: Style) {
-        if let Some(c) = self.crosshairs.iter().find(|c| c.style == style) {
-            self.active = c.id.clone();
-            return;
+    /// Older versions copied library crosshairs into the user's list. Takes out
+    /// the ones that were never changed and points at the library instead.
+    fn drop_library_copies(&mut self) {
+        let mut moved = std::collections::HashMap::new();
+        self.crosshairs.retain(|c| match library().iter().find(|l| l.name == c.name && l.style == c.style) {
+            Some(l) => {
+                moved.insert(c.id.clone(), l.id.clone());
+                false
+            }
+            None => true,
+        });
+        let used = std::iter::once(&mut self.active).chain(self.profiles.iter_mut().filter_map(|p| p.crosshair.as_mut()));
+        for id in used {
+            if let Some(new) = moved.get(id) {
+                *id = new.clone();
+            }
         }
-        let c = Crosshair { id: new_id("xh"), name: name.into(), style };
-        self.active = c.id.clone();
-        self.crosshairs.push(c);
     }
 
     /// Removes a crosshair; game profiles using it fall back to the default.
-    /// Refuses to delete the last one.
     pub fn delete_crosshair(&mut self, id: &str) -> bool {
-        if self.crosshairs.len() <= 1 {
-            return false;
-        }
         let Some(pos) = self.crosshairs.iter().position(|c| c.id == id) else { return false };
         self.crosshairs.remove(pos);
         if self.active == id {
-            self.active = self.crosshairs[pos.min(self.crosshairs.len() - 1)].id.clone();
+            let next = self.crosshairs.get(pos).or(self.crosshairs.last()).unwrap_or(&library()[0]);
+            self.active = next.id.clone();
         }
         for p in &mut self.profiles {
             if p.crosshair.as_deref() == Some(id) {
@@ -359,15 +397,16 @@ mod tests {
         let before = c.clone();
         c.sanitize();
         assert_eq!(c, before);
-        assert!(c.crosshairs.len() >= 3);
+        assert!(c.crosshairs.is_empty(), "yours starts empty");
+        assert!(c.crosshair(&c.active).is_some());
     }
 
     #[test]
     fn profile_picks_crosshair_case_insensitively() {
-        let c = with_profile(false, Some("dot"));
+        let c = with_profile(false, Some("lib:dot"));
         let r = c.resolve(Some("C:\\Games\\EFT\\escapefromtarkov.EXE"), false);
         assert!(r.visible);
-        assert_eq!(r.crosshair_id, "dot");
+        assert_eq!(r.crosshair_id, "lib:dot");
         assert_eq!(r.profile.as_deref(), Some("Tarkov"));
         let r = c.resolve(Some("explorer.exe"), false);
         assert_eq!(r.crosshair_id, c.active);
@@ -403,63 +442,88 @@ mod tests {
     }
 
     #[test]
-    fn cycle_wraps_and_targets_game_profile() {
+    fn cycling() {
         let mut c = Config::default();
-        let n = c.crosshairs.len();
-        let first = c.active.clone();
-        for _ in 0..n {
-            c.cycle(None, 1);
-        }
-        assert_eq!(c.active, first, "full loop returns to start");
+        c.cycle(None, 1);
+        assert_eq!(c.active, library()[1].id);
         c.cycle(None, -1);
-        assert_eq!(c.active, c.crosshairs[n - 1].id);
+        c.cycle(None, -1);
+        assert_eq!(c.active, library().last().unwrap().id, "wraps around");
 
-        let mut c = with_profile(false, Some("classic"));
+        // With crosshairs of your own, the keys stay within them.
+        c.add(Crosshair { id: "a".into(), ..Default::default() });
+        c.cycle(None, 1);
+        assert_eq!(c.active, library()[0].id, "just one: moves on to the library");
+        c.add(Crosshair { id: "b".into(), ..Default::default() });
+        c.cycle(None, 1);
+        assert_eq!(c.active, "a");
+        c.cycle(None, 1);
+        assert_eq!(c.active, "b");
+
+        let mut c = with_profile(false, Some("lib:classic"));
         let active = c.active.clone();
         c.cycle(Some("EscapeFromTarkov.exe"), 1);
-        assert_eq!(c.profiles[0].crosshair.as_deref(), Some(c.crosshairs[1].id.as_str()));
+        assert_eq!(c.profiles[0].crosshair.as_deref(), Some(library()[1].id.as_str()));
         assert_eq!(c.active, active, "default untouched");
     }
 
     #[test]
-    fn deleting_crosshair_repairs_references() {
-        let mut c = with_profile(false, Some("dot"));
-        c.active = "dot".into();
-        assert!(c.delete_crosshair("dot"));
-        assert!(c.crosshair(&c.active).is_some());
-        assert_eq!(c.profiles[0].crosshair, None);
-        while c.crosshairs.len() > 1 {
-            let id = c.crosshairs[0].id.clone();
-            c.delete_crosshair(&id);
-        }
-        let id = c.crosshairs[0].id.clone();
-        assert!(!c.delete_crosshair(&id), "never deletes the last one");
-    }
-
-    #[test]
-    fn library_adds_once_then_selects() {
-        let mut c = Config::default();
-        let n = c.crosshairs.len();
-        let (_, name, style) = presets::builtin().into_iter().find(|p| p.0 == "heart").unwrap();
-        c.use_library(name, style);
-        assert_eq!(c.crosshairs.len(), n + 1);
-        let heart = c.active.clone();
-        c.active = c.crosshairs[0].id.clone();
-        c.use_library(name, style);
-        assert_eq!((c.crosshairs.len(), &c.active), (n + 1, &heart));
+    fn changing_a_library_crosshair_makes_a_copy_once() {
+        let mut c = Config { active: "lib:heart".into(), ..Default::default() };
+        c.active_mut().style.opacity = 0.5;
+        assert_eq!((c.crosshairs.len(), c.crosshairs[0].name.as_str()), (1, "My Heart"));
+        assert_eq!(c.active, c.crosshairs[0].id);
+        c.active_mut().style.opacity = 0.4;
+        assert_eq!(c.crosshairs.len(), 1);
+        assert_eq!(c.crosshair("lib:heart").unwrap().style.opacity, 1.0);
         assert_eq!(Config::from_json(&c.to_json()).unwrap(), c, "drawn pixels survive saving");
     }
 
     #[test]
+    fn upgrade_keeps_only_crosshairs_the_user_made() {
+        let lib = |id: &str| library().iter().find(|l| l.id == id).unwrap().clone();
+        let mut c = with_profile(false, Some("dot"));
+        c.version = 1;
+        c.crosshairs = vec![
+            Crosshair { id: "classic".into(), ..lib("lib:classic") },
+            Crosshair { id: "dot".into(), ..lib("lib:dot") },
+            Crosshair { id: "ring".into(), style: Style { opacity: 0.5, ..lib("lib:ring").style }, name: "Ring".into() },
+            Crosshair { id: "mine".into(), name: "My crosshair 4".into(), style: Style::default() },
+            Crosshair { id: "xh-1".into(), ..lib("lib:heart") },
+        ];
+        c.active = "xh-1".into();
+        let c = Config::from_json(&c.to_json()).unwrap();
+        let ids: Vec<_> = c.crosshairs.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(ids, ["ring", "mine"], "edited and new ones stay");
+        assert_eq!(c.active, "lib:heart");
+        assert_eq!(c.profiles[0].crosshair.as_deref(), Some("lib:dot"));
+        assert_eq!(Config::from_json(&c.to_json()).unwrap(), c);
+    }
+
+    #[test]
+    fn deleting_crosshair_repairs_references() {
+        let mut c = with_profile(false, Some("a"));
+        for id in ["a", "b"] {
+            c.add(Crosshair { id: id.into(), ..Default::default() });
+        }
+        assert!(!c.delete_crosshair("lib:dot"), "the library can't be deleted");
+        assert!(c.delete_crosshair("b"));
+        assert_eq!(c.active, "a");
+        assert!(c.delete_crosshair("a"));
+        assert_eq!(c.active, library()[0].id);
+        assert_eq!(c.profiles[0].crosshair, None);
+    }
+
+    #[test]
     fn json_round_trip_and_repair() {
-        let c = with_profile(false, Some("dot"));
+        let c = with_profile(false, Some("lib:dot"));
         let back = Config::from_json(&c.to_json()).unwrap();
         assert_eq!(back, c);
 
         let broken = r#"{"active":"nope","crosshairs":[{"id":"a","name":""},{"id":"a","name":"dup"}],
             "profiles":[{"exe":"x.exe","crosshair":"gone"}]}"#;
         let c = Config::from_json(broken).unwrap();
-        assert_eq!(c.active, "a");
+        assert_eq!(c.active, library()[0].id);
         assert_ne!(c.crosshairs[0].id, c.crosshairs[1].id);
         assert_eq!(c.crosshairs[0].name, "Crosshair");
         assert_eq!(c.profiles[0].crosshair, None);

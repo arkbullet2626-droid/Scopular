@@ -6,11 +6,11 @@ slint::include_modules!();
 use crate::overlay::Overlay;
 use crate::platform::{self, MonitorInfo, RunningApp};
 use crate::shared::{Status, Store, UiEvent, DISCORD_URL, GITHUB_URL};
-use scopular_core::config::{exe_matches, new_id, DISPLAY_FOLLOW_GAME, DISPLAY_PRIMARY};
+use scopular_core::config::{exe_matches, is_library, library, new_id, DISPLAY_FOLLOW_GAME, DISPLAY_PRIMARY};
 use scopular_core::pixels::PixelGrid;
-use scopular_core::presets::{self, KNOWN_GAMES};
+use scopular_core::presets::KNOWN_GAMES;
 use scopular_core::style::{Arms, Circle, Dot, Lines, Outline};
-use scopular_core::{render, Config, Crosshair, GameProfile, Hotkey, Rgb, Style};
+use scopular_core::{import, render, share, Config, Crosshair, GameProfile, Hotkey, Rgb, Style};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -186,6 +186,11 @@ fn strings(v: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
     model(v.into_iter().map(SharedString::from).collect())
 }
 
+/// Yours, then the library: the order of the crosshair lists on the Games tab.
+fn all_crosshairs(cfg: &Config) -> impl Iterator<Item = &Crosshair> {
+    cfg.crosshairs.iter().chain(library())
+}
+
 // ───────────── refreshers ─────────────
 
 impl Ctx {
@@ -237,8 +242,9 @@ impl Ctx {
         ui.set_preview_bg(*self.preview_bg.borrow() as i32);
         ui.set_backdrop(color(self.backdrop()));
         self.presets.set_vec(cfg.crosshairs.iter().map(|c| self.preset_item(&c.name, &c.style)).collect::<Vec<_>>());
-        let idx = cfg.crosshairs.iter().position(|c| c.id == cfg.active).unwrap_or(0);
-        ui.set_selected(idx as i32);
+        let row = |list: &[Crosshair]| list.iter().position(|c| c.id == cfg.active).map_or(-1, |i| i as i32);
+        ui.set_selected(row(&cfg.crosshairs));
+        ui.set_library_selected(row(library()));
         if *self.drawing.borrow() != cfg.active {
             *self.drawing.borrow_mut() = cfg.active.clone();
             self.undo.borrow_mut().clear();
@@ -254,7 +260,7 @@ impl Ctx {
 
     /// The library only changes with the backdrop or the display scale.
     fn refresh_library(&self) {
-        let items = presets::builtin().iter().map(|(_, name, style)| self.preset_item(name, style)).collect();
+        let items = library().iter().map(|c| self.preset_item(&c.name, &c.style)).collect();
         self.ui().set_library(model(items));
     }
 
@@ -285,25 +291,49 @@ impl Ctx {
         ui.set_can_redo(!self.redo.borrow().is_empty());
     }
 
+    /// Reads a pasted code. CS2 sizes depend on the screen height.
+    fn read_code(&self, text: &str) -> Result<import::Imported, String> {
+        let height = self.monitors.borrow().iter().find(|m| m.primary).map_or(1080, |m| m.height.max(0) as u32);
+        import::parse(text, height)
+    }
+
     fn active_style(&self) -> Option<Style> {
         let cfg = self.store.lock();
         cfg.crosshair(&cfg.active).map(|c| c.style)
     }
 
-    /// Saves a new style for the active crosshair and redraws what shows it.
-    fn put_style(&self, style: Style) {
-        let name = {
+    /// Changes the active crosshair and saves it. A library crosshair becomes a
+    /// new one in Yours first; returns true when that happened.
+    fn change_active(&self, f: impl FnOnce(&mut Crosshair)) -> bool {
+        let (cfg, copied) = {
             let mut cfg = self.store.lock();
-            let active = cfg.active.clone();
-            let Some(c) = cfg.crosshair_mut(&active) else { return };
-            c.style = style;
-            c.name.clone()
+            let copied = is_library(&cfg.active);
+            f(cfg.active_mut());
+            (cfg.clone(), copied)
         };
         self.changed();
+        if copied {
+            // Same drawing under a new id: keep the undo history.
+            *self.drawing.borrow_mut() = cfg.active.clone();
+            self.refresh_presets(&cfg);
+            self.refresh_games(&cfg);
+            if let Some(c) = cfg.crosshair(&cfg.active) {
+                self.notice(&format!("Saved as {} in Yours.", c.name));
+            }
+        }
+        copied
+    }
+
+    /// Saves a new style for the active crosshair and redraws what shows it.
+    fn put_style(&self, style: Style) {
+        if self.active_style() == Some(style) || self.change_active(|c| c.style = style) {
+            return;
+        }
         self.refresh_design(&style);
-        let row = self.ui().get_selected() as usize;
-        if row < self.presets.row_count() {
-            self.presets.set_row_data(row, self.preset_item(&name, &style));
+        let ui = self.ui();
+        let row = ui.get_selected();
+        if row >= 0 {
+            self.presets.set_row_data(row as usize, self.preset_item(&ui.get_preset_name(), &style));
         }
     }
 
@@ -377,7 +407,7 @@ impl Ctx {
     fn refresh_games(&self, cfg: &Config) {
         let ui = self.ui();
         let choices = std::iter::once("Default crosshair".to_string())
-            .chain(cfg.crosshairs.iter().map(|c| c.name.clone()));
+            .chain(all_crosshairs(cfg).map(|c| c.name.clone()));
         ui.set_crosshair_choices(strings(choices));
         let games: Vec<GameItem> = cfg
             .profiles
@@ -388,7 +418,7 @@ impl Ctx {
                 crosshair_index: p
                     .crosshair
                     .as_ref()
-                    .and_then(|id| cfg.crosshairs.iter().position(|c| &c.id == id))
+                    .and_then(|id| all_crosshairs(cfg).position(|c| &c.id == id))
                     .map(|i| i as i32 + 1)
                     .unwrap_or(0),
                 hide: p.hide,
@@ -622,10 +652,8 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
         let c = ctx();
         {
             let mut cfg = c.store.lock();
-            let n = cfg.crosshairs.len() + 1;
-            let xh = Crosshair { id: new_id("xh"), name: format!("My crosshair {n}"), style: Style::default() };
-            cfg.active = xh.id.clone();
-            cfg.crosshairs.push(xh);
+            let name = (1..).map(|n| format!("My crosshair {n}")).find(|n| cfg.crosshairs.iter().all(|c| c.name != *n));
+            cfg.add(Crosshair { id: new_id("xh"), name: name.unwrap_or_default(), style: Style::default() });
         }
         c.changed();
         c.refresh_all();
@@ -655,19 +683,60 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
         if ok {
             c.changed();
             c.refresh_all();
-        } else {
-            c.notice("You need at least one crosshair.");
         }
     });
 
     ui.on_use_library(|i| {
         let c = ctx();
-        let lib = presets::builtin();
-        let Some((_, name, style)) = lib.get(i as usize) else { return };
-        c.store.lock().use_library(name, *style);
+        let Some(x) = library().get(i as usize) else { return };
+        let cfg = {
+            let mut cfg = c.store.lock();
+            cfg.active = x.id.clone();
+            cfg.clone()
+        };
+        c.changed();
+        c.refresh_presets(&cfg);
+    });
+
+    // Codes
+    ui.on_share_code(|| {
+        let c = ctx();
+        let code = {
+            let cfg = c.store.lock();
+            cfg.crosshair(&cfg.active).map(|x| (x.name.clone(), share::encode(&x.name, &x.style)))
+        };
+        let Some((name, code)) = code else { return SharedString::default() };
+        c.notice(&format!("Copied the code for {name}. Paste it anywhere to share it."));
+        code.into()
+    });
+
+    ui.on_check_import(|text| {
+        let c = ctx();
+        let ui = c.ui();
+        match c.read_code(&text) {
+            Ok(i) => {
+                let r = render(&i.style);
+                let px = even(48.0 * ui.window().scale_factor());
+                let zoom = if r.drawn_size() * 2 <= px { 2 } else { 1 };
+                ui.set_import_thumb(image(&r.preview(c.backdrop(), zoom, px), px, px));
+                ui.set_import_message(i.name.into());
+                ui.set_import_ok(true);
+            }
+            Err(e) => {
+                ui.set_import_message(e.into());
+                ui.set_import_ok(false);
+            }
+        }
+    });
+
+    ui.on_import_code(|text| {
+        let c = ctx();
+        let Ok(i) = c.read_code(&text) else { return false };
+        c.store.lock().add(Crosshair { id: new_id("xh"), name: i.name.clone(), style: i.style });
         c.changed();
         c.refresh_all();
-        c.notice(&format!("{name} is now your crosshair."));
+        c.notice(&format!("Added {} to Yours.", i.name));
+        true
     });
 
     ui.on_rename_preset(|text| {
@@ -676,20 +745,17 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
         if name.is_empty() {
             return; // keep the old name until they type something
         }
-        let cfg = {
-            let mut cfg = c.store.lock();
-            let active = cfg.active.clone();
-            if let Some(x) = cfg.crosshair_mut(&active) {
-                x.name = name.clone();
-            }
-            cfg.clone()
-        };
-        c.store.mark_dirty();
-        let row = c.ui().get_selected() as usize;
-        if let Some(mut item) = c.presets.row_data(row) {
-            item.name = name.into();
-            c.presets.set_row_data(row, item);
+        let copied = c.change_active(|x| x.name = name.clone());
+        c.ui().set_preset_name(text);
+        if copied {
+            return;
         }
+        let row = c.ui().get_selected();
+        if let Some(mut item) = c.presets.row_data(row.max(0) as usize) {
+            item.name = name.into();
+            c.presets.set_row_data(row as usize, item);
+        }
+        let cfg = c.store.lock().clone();
         c.refresh_games(&cfg);
     });
 
@@ -813,7 +879,7 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
         let c = ctx();
         {
             let mut cfg = c.store.lock();
-            let id = if choice <= 0 { None } else { cfg.crosshairs.get(choice as usize - 1).map(|x| x.id.clone()) };
+            let id = if choice <= 0 { None } else { all_crosshairs(&cfg).nth(choice as usize - 1).map(|x| x.id.clone()) };
             let Some(p) = cfg.profiles.get_mut(gi as usize) else { return };
             p.crosshair = id;
         }
@@ -1092,7 +1158,7 @@ mod tests {
 
     #[test]
     fn style_round_trips_through_window() {
-        for (_, _, s) in presets::builtin() {
+        for s in library().iter().map(|c| c.style) {
             let back = from_x(&to_x(&s), &s);
             assert_eq!(back, s.sanitized());
         }

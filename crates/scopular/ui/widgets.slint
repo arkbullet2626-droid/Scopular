@@ -27,7 +27,7 @@ export global Theme {
 export component Heading inherits Text {
     color: Theme.text;
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 700;
 }
 
 export component Hint inherits Text {
@@ -60,7 +60,7 @@ export component OButton inherits Rectangle {
         text: root.text;
         color: root.primary ? Theme.on-accent : root.danger && ta.has-hover ? Theme.warn : Theme.text;
         font-size: 13px;
-        font-weight: root.primary ? 600 : 400;
+        font-weight: root.primary ? 700 : 500;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -330,6 +330,7 @@ export component OField inherits Rectangle {
     in property <string> placeholder;
     callback edited(string);
     callback accepted(string);
+    public function start-typing() { input.focus(); }
     height: 28px;
     border-radius: 3px;
     background: Theme.panel;
@@ -359,6 +360,14 @@ export component OField inherits Rectangle {
     }
 }
 
+// The crosshair's name. Follows `name` even after the user has typed in it.
+export component NameField inherits OField {
+    in property <string> name;
+    placeholder: "Name";
+    changed name => { if (self.text != self.name) { self.text = self.name; } }
+    init => { self.text = self.name; }
+}
+
 // A group in the properties panel: title, optional switch, then its rows.
 export component Group inherits VerticalLayout {
     in property <string> title;
@@ -376,7 +385,7 @@ export component Group inherits VerticalLayout {
             text: root.title;
             color: Theme.text;
             font-size: 13px;
-            font-weight: 600;
+            font-weight: 700;
             vertical-alignment: center;
         }
         if root.has-switch: Switch {

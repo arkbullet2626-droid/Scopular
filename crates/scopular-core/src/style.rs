@@ -22,6 +22,9 @@ impl Rgb {
     /// Parses `#RRGGBB`, `RRGGBB` or the short `#RGB` form. Case-insensitive.
     pub fn parse(s: &str) -> Option<Self> {
         let h = s.trim().trim_start_matches('#');
+        if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         let hex = |s: &str| u8::from_str_radix(s, 16).ok();
         match h.len() {
             6 => Some(Self::new(hex(&h[0..2])?, hex(&h[2..4])?, hex(&h[4..6])?)),
@@ -224,6 +227,8 @@ mod tests {
         assert_eq!(Rgb::parse("#fff"), Some(Rgb::new(255, 255, 255)));
         assert_eq!(Rgb::parse("#12345"), None);
         assert_eq!(Rgb::parse("zzzzzz"), None);
+        assert_eq!(Rgb::parse("#日本"), None, "six bytes, but not hex");
+        assert_eq!(Rgb::parse("+1+1+1"), None);
         assert_eq!(Rgb::new(242, 181, 68).to_hex(), "#F2B544");
     }
 
