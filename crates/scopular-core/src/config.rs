@@ -113,6 +113,7 @@ impl Default for Config {
     fn default() -> Self {
         let crosshairs: Vec<Crosshair> = presets::builtin()
             .into_iter()
+            .filter(|(id, ..)| presets::STARTERS.contains(id))
             .map(|(id, name, style)| Crosshair { id: id.into(), name: name.into(), style })
             .collect();
         Self {
@@ -253,16 +254,16 @@ impl Config {
         self.settings.offset_y = self.settings.offset_y.clamp(-500, 500);
     }
 
-    /// Puts any missing built-in crosshairs back (by id), keeping user ones.
-    pub fn restore_builtins(&mut self) -> usize {
-        let mut added = 0;
-        for (id, name, style) in presets::builtin() {
-            if self.crosshair(id).is_none() {
-                self.crosshairs.push(Crosshair { id: id.into(), name: name.into(), style });
-                added += 1;
-            }
+    /// Makes a library crosshair the default, adding it to the user's list
+    /// unless an identical one is already there.
+    pub fn use_library(&mut self, name: &str, style: Style) {
+        if let Some(c) = self.crosshairs.iter().find(|c| c.style == style) {
+            self.active = c.id.clone();
+            return;
         }
-        added
+        let c = Crosshair { id: new_id("xh"), name: name.into(), style };
+        self.active = c.id.clone();
+        self.crosshairs.push(c);
     }
 
     /// Removes a crosshair; game profiles using it fall back to the default.
@@ -358,7 +359,7 @@ mod tests {
         let before = c.clone();
         c.sanitize();
         assert_eq!(c, before);
-        assert!(c.crosshairs.len() >= 5);
+        assert!(c.crosshairs.len() >= 3);
     }
 
     #[test]
@@ -436,11 +437,17 @@ mod tests {
     }
 
     #[test]
-    fn restore_builtins_only_adds_missing() {
+    fn library_adds_once_then_selects() {
         let mut c = Config::default();
-        c.delete_crosshair("dot");
-        assert_eq!(c.restore_builtins(), 1);
-        assert_eq!(c.restore_builtins(), 0);
+        let n = c.crosshairs.len();
+        let (_, name, style) = presets::builtin().into_iter().find(|p| p.0 == "heart").unwrap();
+        c.use_library(name, style);
+        assert_eq!(c.crosshairs.len(), n + 1);
+        let heart = c.active.clone();
+        c.active = c.crosshairs[0].id.clone();
+        c.use_library(name, style);
+        assert_eq!((c.crosshairs.len(), &c.active), (n + 1, &heart));
+        assert_eq!(Config::from_json(&c.to_json()).unwrap(), c, "drawn pixels survive saving");
     }
 
     #[test]

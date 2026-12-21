@@ -3,6 +3,7 @@
 //! All sizes are in physical screen pixels, so a 2 px line is exactly 2 pixels
 //! on screen no matter what Windows display scaling is set to.
 
+use crate::pixels::PixelGrid;
 use serde::{Deserialize, Serialize};
 
 /// An RGB colour stored as a `#RRGGBB` string in the config file.
@@ -142,6 +143,11 @@ pub struct Style {
     pub outline: Outline,
     /// Degrees, 0–90. 45 turns a "+" into an "x".
     pub rotation: f32,
+    /// Draw `pixels` instead of the lines, dot and circle. Colour, opacity and
+    /// outline still apply.
+    pub custom: bool,
+    #[serde(skip_serializing_if = "PixelGrid::is_empty")]
+    pub pixels: PixelGrid,
 }
 
 impl Default for Style {
@@ -155,6 +161,8 @@ impl Default for Style {
             circle: Circle::default(),
             outline: Outline::default(),
             rotation: 0.0,
+            custom: false,
+            pixels: PixelGrid::default(),
         }
     }
 }
@@ -195,6 +203,9 @@ impl Style {
 
     /// True when nothing at all would be drawn.
     pub fn is_empty(&self) -> bool {
+        if self.custom {
+            return self.pixels.is_empty();
+        }
         let lines = |l: &Lines| {
             l.enabled && l.length > 0 && (l.arms.top || l.arms.bottom || l.arms.left || l.arms.right)
         };

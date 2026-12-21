@@ -7,11 +7,12 @@ use crate::overlay::Overlay;
 use crate::platform::{self, MonitorInfo, RunningApp};
 use crate::shared::{Status, Store, UiEvent, DISCORD_URL, GITHUB_URL};
 use scopular_core::config::{exe_matches, new_id, DISPLAY_FOLLOW_GAME, DISPLAY_PRIMARY};
-use scopular_core::presets::KNOWN_GAMES;
+use scopular_core::pixels::PixelGrid;
+use scopular_core::presets::{self, KNOWN_GAMES};
 use scopular_core::style::{Arms, Circle, Dot, Lines, Outline};
 use scopular_core::{render, Config, Crosshair, GameProfile, Hotkey, Rgb, Style};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -21,7 +22,12 @@ const PREVIEW_BGS: [Rgb; 4] = [
     Rgb::new(0x46, 0x6E, 0x32),
     Rgb::new(0x78, 0xAA, 0xDC),
 ];
-const THUMB_BG: Rgb = Rgb::new(0x10, 0x24, 0x3F);
+/// Undo steps kept for the crosshair being drawn.
+const UNDO_LIMIT: usize = 200;
+
+/// While the mouse is held on the canvas: turning pixels on or off, the last
+/// pixel touched, and the drawing as it was before.
+type Stroke = (bool, (i32, i32), PixelGrid);
 
 struct Ctx {
     ui: slint::Weak<AppWindow>,
@@ -29,7 +35,13 @@ struct Ctx {
     overlay: RefCell<Option<Overlay>>,
     presets: Rc<VecModel<PresetItem>>,
     preview_bg: RefCell<usize>,
-    preview_zoom: RefCell<u32>,
+    /// Space for the design canvas, in real screen pixels.
+    canvas_area: Cell<(i32, i32)>,
+    /// Which crosshair the undo history belongs to.
+    drawing: RefCell<String>,
+    undo: RefCell<Vec<PixelGrid>>,
+    redo: RefCell<Vec<PixelGrid>>,
+    stroke: Cell<Option<Stroke>>,
     running: RefCell<Vec<RunningApp>>,
     monitors: RefCell<Vec<MonitorInfo>>,
     status: RefCell<Status>,
@@ -136,6 +148,9 @@ fn from_x(x: &XStyle, base: &Style) -> Style {
             color: rgb(x.outline_color),
             opacity: frac(x.outline_opacity),
         },
+        // Drawn pixels aren't part of the window's copy.
+        custom: base.custom,
+        pixels: base.pixels,
     }
     .sanitized()
 }
@@ -144,10 +159,23 @@ fn image(rgba: &[u8], w: u32, h: u32) -> Image {
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba, w, h))
 }
 
-fn thumb(style: &Style) -> Image {
+/// Rounds to an even number of real pixels, so crosshairs can sit dead centre.
+fn even(v: f32) -> u32 {
+    ((v / 2.0).round() as u32 * 2).max(2)
+}
+
+/// `px` real screen pixels square. Only even zooms, so every side matches.
+fn thumb(style: &Style, bg: Rgb, px: u32, scale: f32) -> Image {
     let r = render(style);
-    let zoom = if r.size <= 15 { 2 } else { 1 };
-    image(&r.preview(THUMB_BG, zoom, 32), 32, 32)
+    let drawn = r.drawn_size();
+    let mut zoom = even(4.0 * scale);
+    while zoom > 2 && drawn * zoom > px {
+        zoom -= 2;
+    }
+    if drawn * zoom > px {
+        zoom = 1;
+    }
+    image(&r.preview(bg, zoom, px), px, px)
 }
 
 fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
@@ -194,33 +222,156 @@ impl Ctx {
         self.refresh_status(&cfg);
     }
 
+    fn backdrop(&self) -> Rgb {
+        PREVIEW_BGS[*self.preview_bg.borrow()]
+    }
+
+    fn preset_item(&self, name: &str, style: &Style) -> PresetItem {
+        let scale = self.ui().window().scale_factor();
+        PresetItem { name: name.into(), thumb: thumb(style, self.backdrop(), even(104.0 * scale), scale) }
+    }
+
     fn refresh_presets(&self, cfg: &Config) {
         let ui = self.ui();
-        let items: Vec<PresetItem> = cfg
-            .crosshairs
-            .iter()
-            .map(|c| PresetItem { name: c.name.clone().into(), thumb: thumb(&c.style), is_default: c.id == cfg.active })
-            .collect();
-        self.presets.set_vec(items);
+        ui.set_thumb_px(even(104.0 * ui.window().scale_factor()) as i32);
+        ui.set_preview_bg(*self.preview_bg.borrow() as i32);
+        ui.set_backdrop(color(self.backdrop()));
+        self.presets.set_vec(cfg.crosshairs.iter().map(|c| self.preset_item(&c.name, &c.style)).collect::<Vec<_>>());
         let idx = cfg.crosshairs.iter().position(|c| c.id == cfg.active).unwrap_or(0);
         ui.set_selected(idx as i32);
+        if *self.drawing.borrow() != cfg.active {
+            *self.drawing.borrow_mut() = cfg.active.clone();
+            self.undo.borrow_mut().clear();
+            self.redo.borrow_mut().clear();
+            self.stroke.set(None);
+        }
         if let Some(c) = cfg.crosshair(&cfg.active) {
             ui.set_preset_name(c.name.clone().into());
             ui.set_xstyle(to_x(&c.style));
-            self.refresh_previews(&c.style);
+            self.refresh_design(&c.style);
         }
     }
 
-    fn refresh_previews(&self, style: &Style) {
+    /// The library only changes with the backdrop or the display scale.
+    fn refresh_library(&self) {
+        let items = presets::builtin().iter().map(|(_, name, style)| self.preset_item(name, style)).collect();
+        self.ui().set_library(model(items));
+    }
+
+    /// Redraws the canvas and the controls that depend on the drawing.
+    fn refresh_design(&self, style: &Style) {
         let ui = self.ui();
-        let bg = PREVIEW_BGS[*self.preview_bg.borrow()];
-        let zoom = *self.preview_zoom.borrow();
         let r = render(style);
-        ui.set_mixed_parity(scopular_core::render::mixed_parity(style));
-        ui.set_preview_big(image(&r.preview(bg, zoom, 220), 220, 220));
-        ui.set_preview_small(image(&r.preview(bg, 1, 64), 64, 64));
-        ui.set_preview_bg(*self.preview_bg.borrow() as i32);
-        ui.set_preview_zoom(zoom as i32);
+        let n = if style.custom {
+            style.pixels.size()
+        } else {
+            // Zoom out in steps, so the view doesn't jump on every slider move.
+            let need = r.size + 2;
+            let step = [32, 48, 64, 96, 128, 192, 256, 384, 512].into_iter().find(|s| *s >= need).unwrap_or(need & !1);
+            step + r.size % 2
+        };
+        let (w, h) = self.canvas_area.get();
+        let cell = (w.min(h).max(0) as u32 / n).max(1);
+        ui.set_canvas_image(image(&r.canvas(self.backdrop(), n, cell), n * cell, n * cell));
+        ui.set_canvas_n(n as i32);
+        ui.set_canvas_cell(cell as i32);
+        let px = even(48.0 * ui.window().scale_factor());
+        ui.set_actual_image(image(&r.preview(self.backdrop(), 1, px), px, px));
+        ui.set_actual_px(px as i32);
+        ui.set_pixel_mode(style.custom);
+        ui.set_grid_size(style.pixels.size() as i32);
+        ui.set_mixed_parity(render::mixed_parity(style));
+        ui.set_can_undo(!self.undo.borrow().is_empty());
+        ui.set_can_redo(!self.redo.borrow().is_empty());
+    }
+
+    fn active_style(&self) -> Option<Style> {
+        let cfg = self.store.lock();
+        cfg.crosshair(&cfg.active).map(|c| c.style)
+    }
+
+    /// Saves a new style for the active crosshair and redraws what shows it.
+    fn put_style(&self, style: Style) {
+        let name = {
+            let mut cfg = self.store.lock();
+            let active = cfg.active.clone();
+            let Some(c) = cfg.crosshair_mut(&active) else { return };
+            c.style = style;
+            c.name.clone()
+        };
+        self.changed();
+        self.refresh_design(&style);
+        let row = self.ui().get_selected() as usize;
+        if row < self.presets.row_count() {
+            self.presets.set_row_data(row, self.preset_item(&name, &style));
+        }
+    }
+
+    fn put_pixels(&self, pixels: PixelGrid) {
+        if let Some(style) = self.active_style() {
+            self.put_style(Style { pixels, ..style });
+        }
+    }
+
+    /// Remembers `before` so the change that follows can be undone.
+    fn remember(&self, before: PixelGrid) {
+        let mut undo = self.undo.borrow_mut();
+        if undo.len() >= UNDO_LIMIT {
+            undo.remove(0);
+        }
+        undo.push(before);
+        self.redo.borrow_mut().clear();
+    }
+
+    /// One undoable change to the drawing.
+    fn edit_pixels(&self, f: impl FnOnce(&Style) -> PixelGrid) {
+        let Some(style) = self.active_style() else { return };
+        let next = f(&style);
+        if next != style.pixels {
+            self.remember(style.pixels);
+            self.put_pixels(next);
+        }
+    }
+
+    /// Undo (`back`) or redo.
+    fn step_history(&self, back: bool) {
+        let Some(style) = self.active_style() else { return };
+        let (from, to) = if back { (&self.undo, &self.redo) } else { (&self.redo, &self.undo) };
+        let Some(pixels) = from.borrow_mut().pop() else { return };
+        to.borrow_mut().push(style.pixels);
+        self.put_pixels(pixels);
+    }
+
+    /// A mouse press, drag or release on the canvas. Pressing a lit pixel with
+    /// the pencil turns pixels off for the rest of that drag.
+    fn paint(&self, phase: i32, at: (i32, i32), erase: bool) {
+        let ui = self.ui();
+        let (mx, my) = (ui.get_mirror_x(), ui.get_mirror_y());
+        let Some(style) = self.active_style() else { return };
+        let mut p = style.pixels;
+        match (phase, self.stroke.get()) {
+            (0, _) => {
+                let on = !erase && !p.get(at.0, at.1);
+                self.stroke.set(Some((on, at, p)));
+                p.paint(at.0, at.1, on, mx, my);
+            }
+            (1, Some((on, last, before))) if last != at => {
+                self.stroke.set(Some((on, at, before)));
+                p.paint_line(last, at, on, mx, my);
+            }
+            (2, Some((_, _, before))) => {
+                self.stroke.set(None);
+                if before != p {
+                    self.remember(before);
+                    self.refresh_design(&style);
+                }
+                return;
+            }
+            _ => return,
+        }
+        if p != style.pixels {
+            self.put_pixels(p);
+        }
     }
 
     fn refresh_games(&self, cfg: &Config) {
@@ -276,7 +427,7 @@ impl Ctx {
         let monitors = self.monitors.borrow();
         let mut labels = vec!["Primary screen".to_string(), "The screen the game is on".to_string()];
         labels.extend(monitors.iter().enumerate().map(|(i, m)| {
-            format!("Screen {} · {}×{}{}", i + 1, m.width, m.height, if m.primary { " (primary)" } else { "" })
+            format!("Screen {}, {}×{}{}", i + 1, m.width, m.height, if m.primary { " (primary)" } else { "" })
         }));
         let idx = match cfg.settings.display.as_str() {
             DISPLAY_PRIMARY => 0,
@@ -306,15 +457,13 @@ impl Ctx {
         let s = self.status.borrow();
         let exe = if s.focused_exe.is_empty() { "nothing".to_string() } else { s.focused_exe.clone() };
         let line = if s.visible {
-            let mut t = format!("Showing “{}”", s.crosshair);
-            if let Some(p) = &s.profile {
-                t.push_str(&format!(" · {p} profile"));
+            match &s.profile {
+                Some(p) => format!("Showing {} in {p}", s.crosshair),
+                None => format!("Showing {}. {exe} is in front.", s.crosshair),
             }
-            t.push_str(&format!(" · Focused: {exe}"));
-            t
         } else if !cfg.enabled {
             let hk = if cfg.hotkeys.toggle.is_empty() { String::new() } else { format!(" (or press {})", cfg.hotkeys.toggle) };
-            format!("Crosshair is off. Click Crosshair OFF to turn it on{hk}.")
+            format!("Crosshair is off. Use the switch at the top to turn it on{hk}.")
         } else if let Some(p) = s.profile.as_ref().filter(|_| cfg.profile_for(&s.focused_exe).is_some_and(|g| g.hide)) {
             format!("Hidden while {p} is focused (set to Hide on the Games tab)")
         } else if cfg.settings.only_listed_games {
@@ -324,35 +473,17 @@ impl Ctx {
         };
         ui.set_status_line(line.into());
         ui.set_warning(s.fullscreen_warning.clone().unwrap_or_default().into());
-        let focused = match (&s.profile, s.focused_exe.is_empty()) {
-            (_, true) => "Nothing is focused.".to_string(),
-            (Some(p), false) => format!("{} is focused, using the {p} profile.", s.focused_exe),
-            (None, false) => format!("{} is focused. It isn't on your list, so the default crosshair is used.", s.focused_exe),
-        };
-        ui.set_focused_text(focused.into());
     }
 
-    /// Applies a change to the active crosshair's style from the window.
+    /// Applies the sliders and colours from the window.
     fn apply_style(&self, x: &XStyle) {
-        let style = {
-            let mut cfg = self.store.lock();
-            let active = cfg.active.clone();
-            let Some(c) = cfg.crosshair_mut(&active) else { return };
-            c.style = from_x(x, &c.style);
-            c.style
-        };
-        self.changed();
-        self.refresh_previews(&style);
-        let ui = self.ui();
-        let row = ui.get_selected() as usize;
-        if let Some(mut item) = self.presets.row_data(row) {
-            item.thumb = thumb(&style);
-            self.presets.set_row_data(row, item);
-        }
+        let Some(old) = self.active_style() else { return };
+        let style = from_x(x, &old);
+        self.put_style(style);
         // Keep the window's copy in canonical (clamped) form.
         let canon = to_x(&style);
         if canon != *x {
-            ui.set_xstyle(canon);
+            self.ui().set_xstyle(canon);
         }
     }
 
@@ -464,7 +595,7 @@ fn add_profile(c: &Ctx, name: String, exe: String) {
     }
     c.changed();
     c.refresh_all();
-    c.notice(&format!("Added {name}. Pick its crosshair on the right."));
+    c.notice(&format!("Added {name}."));
 }
 
 fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
@@ -529,16 +660,14 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
         }
     });
 
-    ui.on_restore_builtins(|| {
+    ui.on_use_library(|i| {
         let c = ctx();
-        let added = c.store.lock().restore_builtins();
-        if added > 0 {
-            c.changed();
-            c.refresh_all();
-            c.notice(&format!("Added back {added} built-in crosshair{}.", if added == 1 { "" } else { "s" }));
-        } else {
-            c.notice("All built-in crosshairs are already in your list.");
-        }
+        let lib = presets::builtin();
+        let Some((_, name, style)) = lib.get(i as usize) else { return };
+        c.store.lock().use_library(name, *style);
+        c.changed();
+        c.refresh_all();
+        c.notice(&format!("{name} is now your crosshair."));
     });
 
     ui.on_rename_preset(|text| {
@@ -592,18 +721,54 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
     ui.on_set_preview_bg(|i| {
         let c = ctx();
         *c.preview_bg.borrow_mut() = (i.max(0) as usize).min(PREVIEW_BGS.len() - 1);
-        let style = { let cfg = c.store.lock(); cfg.crosshair(&cfg.active).map(|x| x.style) };
-        if let Some(s) = style {
-            c.refresh_previews(&s);
+        let cfg = c.store.lock().clone();
+        c.refresh_presets(&cfg);
+        c.refresh_library();
+    });
+
+    ui.on_scale_changed(|| {
+        let c = ctx();
+        let cfg = c.store.lock().clone();
+        c.refresh_presets(&cfg);
+        c.refresh_library();
+    });
+
+    // Design canvas
+    ui.on_canvas_resized(|w, h| {
+        let c = ctx();
+        if c.canvas_area.replace((w, h)) != (w, h) {
+            if let Some(s) = c.active_style() {
+                c.refresh_design(&s);
+            }
         }
     });
 
-    ui.on_set_preview_zoom(|z| {
+    ui.on_set_pixel_mode(|on| {
         let c = ctx();
-        *c.preview_zoom.borrow_mut() = z.clamp(1, 16) as u32;
-        let style = { let cfg = c.store.lock(); cfg.crosshair(&cfg.active).map(|x| x.style) };
-        if let Some(s) = style {
-            c.refresh_previews(&s);
+        let Some(mut style) = c.active_style() else { return };
+        style.custom = on;
+        if on && style.pixels.is_empty() {
+            let (pixels, cropped) = render::trace(&style);
+            style.pixels = pixels;
+            if cropped {
+                c.notice("Your shape is bigger than 64 px, so only the middle was copied.");
+            }
+        }
+        c.put_style(style);
+    });
+
+    ui.on_paint(|phase, x, y, erase| ctx().paint(phase, (x, y), erase));
+    ui.on_undo(|| ctx().step_history(true));
+    ui.on_redo(|| ctx().step_history(false));
+    ui.on_clear_pixels(|| ctx().edit_pixels(|s| PixelGrid::new(s.pixels.size())));
+    ui.on_trace_shape(|| ctx().edit_pixels(|s| render::trace(s).0));
+
+    ui.on_set_grid_size(|n| {
+        let c = ctx();
+        let Some(style) = c.active_style() else { return };
+        match style.pixels.resized(n.max(0) as u32) {
+            Some(p) => c.edit_pixels(|_| p),
+            None => c.notice("That would cut off part of your drawing. Erase the edges first."),
         }
     });
 
@@ -871,7 +1036,11 @@ pub fn run(store: Arc<Store>, load_warning: Option<String>, start_hidden: bool) 
         overlay: RefCell::new(None),
         presets,
         preview_bg: RefCell::new(0),
-        preview_zoom: RefCell::new(4),
+        canvas_area: Cell::new((0, 0)),
+        drawing: RefCell::default(),
+        undo: RefCell::default(),
+        redo: RefCell::default(),
+        stroke: Cell::new(None),
         running: RefCell::new(platform::running_apps()),
         monitors: RefCell::new(platform::monitors()),
         status: RefCell::new(Status::default()),
@@ -899,6 +1068,7 @@ pub fn run(store: Arc<Store>, load_warning: Option<String>, start_hidden: bool) 
     *c.overlay.borrow_mut() = Some(Overlay::start(store.clone(), sink));
 
     c.refresh_all();
+    c.refresh_library();
     if let Some(w) = load_warning {
         c.notice(&w);
     }
@@ -922,7 +1092,7 @@ mod tests {
 
     #[test]
     fn style_round_trips_through_window() {
-        for (_, _, s) in scopular_core::presets::builtin() {
+        for (_, _, s) in presets::builtin() {
             let back = from_x(&to_x(&s), &s);
             assert_eq!(back, s.sanitized());
         }
@@ -932,7 +1102,7 @@ mod tests {
     /// Anything outside this known-good list must be drawn as a shape instead.
     #[test]
     fn ui_text_only_uses_characters_segoe_ui_has() {
-        const OK: &str = "…°·×−";
+        const OK: &str = "°";
         for (file, src) in [("app", include_str!("../ui/app.slint")), ("widgets", include_str!("../ui/widgets.slint"))] {
             for (n, line) in src.lines().enumerate() {
                 let code = line.split("//").next().unwrap_or("");

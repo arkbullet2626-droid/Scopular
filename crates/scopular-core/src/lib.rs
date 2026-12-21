@@ -5,11 +5,13 @@
 
 pub mod config;
 pub mod hotkey;
+pub mod pixels;
 pub mod presets;
 pub mod render;
 pub mod style;
 
 pub use config::{Config, Crosshair, GameProfile, Resolved};
 pub use hotkey::Hotkey;
+pub use pixels::PixelGrid;
 pub use render::{render, Rendered};
 pub use style::{Rgb, Style};

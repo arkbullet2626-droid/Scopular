@@ -12,6 +12,7 @@
 //! centre. Unrotated shapes are drawn without anti-aliasing so lines stay razor
 //! sharp; round dots, circles and rotated shapes use anti-aliasing.
 
+use crate::pixels::{PixelGrid, DEFAULT_GRID, MAX_GRID};
 use crate::style::{Lines, Rgb, Style};
 
 /// A rendered crosshair: `size` x `size` premultiplied RGBA pixels.
@@ -84,6 +85,9 @@ impl Rendered {
 /// thickness can't be centred there without blurring, so those use the middle
 /// pixel instead. Decided by inner lines, else outer lines, else the dot.
 pub fn corner_centered(style: &Style) -> bool {
+    if style.custom {
+        return style.pixels.size().is_multiple_of(2);
+    }
     let on = |l: &Lines| l.enabled && l.length > 0 && (l.arms.top || l.arms.bottom || l.arms.left || l.arms.right);
     if on(&style.inner) {
         style.inner.thickness.is_multiple_of(2)
@@ -101,6 +105,9 @@ pub fn corner_centered(style: &Style) -> bool {
 /// True when some part has the other odd/even thickness than the main part,
 /// so it can't be perfectly centred (the designer shows a tip).
 pub fn mixed_parity(style: &Style) -> bool {
+    if style.custom {
+        return false;
+    }
     let corner = corner_centered(style);
     let odd_even = |w: u32| w.is_multiple_of(2) != corner;
     let on = |l: &Lines| l.enabled && l.length > 0;
@@ -134,6 +141,10 @@ fn extent(style: &Style) -> f32 {
 /// Side length of the overlay image: odd for pixel-centred crosshairs, even
 /// for corner-centred ones.
 pub fn canvas_size(style: &Style) -> u32 {
+    if style.custom {
+        let o = if style.outline.enabled { style.outline.thickness } else { 0 };
+        return style.pixels.size() + 2 * (o + 1);
+    }
     let mut r = extent(style);
     if style.rotation != 0.0 {
         r *= std::f32::consts::SQRT_2;
@@ -324,6 +335,29 @@ impl Layers {
             }
         }
     }
+
+    fn finish(&self, style: &Style, corner: bool) -> Rendered {
+        let size = self.raster.n;
+        let g = style.opacity;
+        // Combine: fill drawn over the outline, with the outline cut away wherever
+        // the fill sits so a see-through fill never shows the outline beneath it.
+        let ol = style.outline;
+        let ol_alpha = if style.outline.enabled { ol.opacity * g } else { 0.0 };
+        let olc = [ol.color.r as f32 / 255.0, ol.color.g as f32 / 255.0, ol.color.b as f32 / 255.0];
+        let mut rgba = vec![0u8; (size * size * 4) as usize];
+        let to8 = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        for i in 0..(size * size) as usize {
+            let f = self.fill[i];
+            let oa = self.outline_cov[i] * (1.0 - self.fill_cov[i]) * ol_alpha;
+            let under = oa * (1.0 - f[3]);
+            let j = i * 4;
+            rgba[j] = to8(f[0] + olc[0] * under);
+            rgba[j + 1] = to8(f[1] + olc[1] * under);
+            rgba[j + 2] = to8(f[2] + olc[2] * under);
+            rgba[j + 3] = to8(f[3] + under);
+        }
+        Rendered { size, rgba, corner }
+    }
 }
 
 /// Adds the four arms around the aim point `c`. `k` is 0.5 when the aim point
@@ -361,13 +395,22 @@ pub fn render(style: &Style) -> Rendered {
     let corner = corner_centered(&style);
     let c = size as f32 / 2.0; // the aim point (pixel centre or corner)
     let k = if corner { 0.0 } else { 0.5 };
-    let rot = (style.rotation != 0.0).then(|| {
+    let rot = (style.rotation != 0.0 && !style.custom).then(|| {
         let r = style.rotation.to_radians();
         (r.cos(), r.sin())
     });
     let mut layers = Layers::new(Raster { n: size, c, rot });
     let o = if style.outline.enabled { style.outline.thickness as f32 } else { 0.0 };
     let g = style.opacity;
+
+    if style.custom {
+        let edge = (size - style.pixels.size()) as f32 / 2.0;
+        for (x, y) in style.pixels.lit() {
+            let shape = Shape::Rect { x: edge + x as f32, y: edge + y as f32, w: 1.0, h: 1.0 };
+            layers.add(shape, style.color, g, o);
+        }
+        return layers.finish(&style, corner);
+    }
 
     if style.circle.enabled {
         let ci = &style.circle;
@@ -386,24 +429,88 @@ pub fn render(style: &Style) -> Rendered {
         layers.add(shape, style.color, d.opacity * g, o);
     }
 
-    // Combine: fill drawn over the outline, with the outline cut away wherever
-    // the fill sits so a see-through fill never shows the outline beneath it.
-    let ol = style.outline;
-    let ol_alpha = if style.outline.enabled { ol.opacity * g } else { 0.0 };
-    let olc = [ol.color.r as f32 / 255.0, ol.color.g as f32 / 255.0, ol.color.b as f32 / 255.0];
-    let mut rgba = vec![0u8; (size * size * 4) as usize];
-    let to8 = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
-    for i in 0..(size * size) as usize {
-        let f = layers.fill[i];
-        let oa = layers.outline_cov[i] * (1.0 - layers.fill_cov[i]) * ol_alpha;
-        let under = oa * (1.0 - f[3]);
-        let j = i * 4;
-        rgba[j] = to8(f[0] + olc[0] * under);
-        rgba[j + 1] = to8(f[1] + olc[1] * under);
-        rgba[j + 2] = to8(f[2] + olc[2] * under);
-        rgba[j + 3] = to8(f[3] + under);
+    layers.finish(&style, corner)
+}
+
+/// Turns the slider-made shape into pixels, as a starting point for drawing.
+/// The flag is true when the shape was too big for the grid and got cropped.
+pub fn trace(style: &Style) -> (PixelGrid, bool) {
+    let mut s = *style;
+    s.custom = false;
+    s.outline.enabled = false;
+    for o in [&mut s.opacity, &mut s.dot.opacity, &mut s.inner.opacity, &mut s.outer.opacity, &mut s.circle.opacity] {
+        *o = 1.0;
     }
-    Rendered { size, rgba, corner }
+    let r = render(&s);
+    let odd = r.size % 2;
+    // Leave some room around the shape to draw in.
+    let n = (r.size + 4).clamp(DEFAULT_GRID + odd, MAX_GRID - odd);
+    let shift = (r.size as i32 - n as i32) / 2;
+    let mut grid = PixelGrid::new(n);
+    let mut cropped = false;
+    for y in 0..r.size {
+        for x in 0..r.size {
+            if r.pixel(x, y)[3] >= 128 {
+                let (gx, gy) = (x as i32 - shift, y as i32 - shift);
+                grid.set(gx, gy, true);
+                cropped |= !grid.get(gx, gy);
+            }
+        }
+    }
+    (grid, cropped)
+}
+
+impl Rendered {
+    /// Side of the smallest centred square that holds everything drawn.
+    pub fn drawn_size(&self) -> u32 {
+        let n = self.size;
+        let margin = (0..n * n)
+            .filter(|i| self.rgba[(i * 4 + 3) as usize] > 0)
+            .map(|i| (i % n).min(n - 1 - i % n).min(i / n).min(n - 1 - i / n))
+            .min();
+        margin.map_or(0, |m| n - 2 * m)
+    }
+
+    /// The design canvas: `n` x `n` screen pixels, each drawn as a `cell`-sized
+    /// block with grid lines and stronger centre lines. `n` must be odd/even
+    /// like the image, so both share the same centre. Returns opaque RGBA.
+    pub fn canvas(&self, bg: Rgb, n: u32, cell: u32) -> Vec<u8> {
+        debug_assert_eq!(n % 2, self.size % 2);
+        let cell = cell.max(1);
+        let side = n * cell;
+        let shift = (self.size as i32 - n as i32) / 2;
+        let light = bg.r as u32 + bg.g as u32 + bg.b as u32 > 380;
+        let ink = if light { 0.0 } else { 255.0 };
+        // Edges either side of the centre pixel, or the one centre line.
+        let mid = [n / 2, n / 2 + n % 2];
+        let mut out = vec![255u8; (side * side * 4) as usize];
+        for y in 0..side {
+            for x in 0..side {
+                let (cx, cy) = (x / cell, y / cell);
+                let (sx, sy) = (cx as i32 + shift, cy as i32 + shift);
+                let inside = sx >= 0 && sy >= 0 && sx < self.size as i32 && sy < self.size as i32;
+                let p = if inside { self.pixel(sx as u32, sy as u32) } else { [0; 4] };
+                let on_x = x % cell == 0 && cx > 0;
+                let on_y = y % cell == 0 && cy > 0;
+                let line = if cell < 5 {
+                    0.0
+                } else if (on_x && mid.contains(&cx)) || (on_y && mid.contains(&cy)) {
+                    0.38
+                } else if on_x || on_y {
+                    0.09
+                } else {
+                    0.0
+                };
+                let i = ((y * side + x) * 4) as usize;
+                let keep = 1.0 - p[3] as f32 / 255.0;
+                for (ch, b) in [bg.r, bg.g, bg.b].into_iter().enumerate() {
+                    let v = p[ch] as f32 + b as f32 * keep;
+                    out[i + ch] = (v + (ink - v) * line).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]
@@ -489,7 +596,7 @@ mod tests {
         for (id, _, style) in crate::presets::builtin() {
             assert!(!mixed_parity(&style), "{id} mixes odd and even sizes");
             let a = style.inner.arms;
-            if a.top && a.bottom && a.left && a.right {
+            if !style.custom && a.top && a.bottom && a.left && a.right {
                 assert_symmetric(&render(&style), 0, id);
             } else {
                 let r = render(&style);
@@ -528,6 +635,53 @@ mod tests {
         s.inner.enabled = false;
         s.circle.enabled = true;
         assert!(render(&s).corner, "circle only");
+    }
+
+    #[test]
+    fn drawn_pixels_land_exactly_and_get_an_outline() {
+        for n in [16u32, 17] {
+            let mut s = Style::default();
+            s.custom = true;
+            s.rotation = 45.0; // ignored while drawing
+            s.pixels = PixelGrid::new(n);
+            s.pixels.set(0, 0, true);
+            s.pixels.set(n as i32 - 1, n as i32 - 1, true);
+            s.outline = Outline { enabled: true, thickness: 2, color: Rgb::new(0, 0, 0), opacity: 1.0 };
+            let r = render(&s);
+            assert_eq!(r.corner, n == 16);
+            assert_eq!(r.size % 2, n % 2);
+            assert_eq!(r.drawn_size(), n + 4);
+            assert_eq!(r.pixel(3, 3), [0, 255, 0, 255]);
+            assert_eq!(r.pixel(1, 1), [0, 0, 0, 255]);
+            assert_eq!(r.pixel(0, 0), [0; 4]);
+            assert_eq!(r.pixel(r.size - 4, r.size - 4), [0, 255, 0, 255]);
+        }
+    }
+
+    #[test]
+    fn tracing_a_shape_draws_the_same_pixels() {
+        for (id, _, style) in crate::presets::builtin() {
+            if style.custom || style.rotation != 0.0 || style.circle.enabled || style.dot.round {
+                continue; // smooth shapes can't match exactly
+            }
+            let mut a = style;
+            a.outline.enabled = false;
+            for o in [&mut a.inner.opacity, &mut a.outer.opacity] {
+                *o = 1.0;
+            }
+            let (grid, cropped) = trace(&style);
+            assert!(!cropped, "{id}");
+            let mut b = a;
+            b.custom = true;
+            b.pixels = grid;
+            let (a, b) = (render(&a), render(&b));
+            assert_eq!(a.corner, b.corner, "{id}");
+            let n = 80 + a.size % 2;
+            assert_eq!(a.canvas(Rgb::new(0, 0, 0), n, 1), b.canvas(Rgb::new(0, 0, 0), n, 1), "{id}");
+        }
+        let mut big = Style::default();
+        big.inner.length = 100;
+        assert!(trace(&big).1);
     }
 
     #[test]

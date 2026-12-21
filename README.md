@@ -4,10 +4,11 @@
 
 A free, lightweight crosshair overlay for Windows, by **Opifex Studios**.
 
-Design your own crosshair (lines, dot, outer lines, circle, outline, any colour, rotation), save as many as you like, and let Scopular switch automatically per game.
+Pick a crosshair from the library or draw your own pixel by pixel, save as many as you like, and let Scopular switch automatically per game.
 
-- **Pixel-exact designer** with a live zoomed preview. Your crosshair also updates on screen as you edit.
-- **9 built-in crosshairs** to start from, plus New, Duplicate, Rename and Delete.
+- **Draw your own, pixel by pixel.** Click to turn pixels on or off, drag to draw, with mirroring and undo. Canvas from 8 to 64 px.
+- **Or build it from shapes:** lines, dot, outer lines, circle, outline, any colour, rotation. Any shape can be turned into pixels.
+- **24 ready-made crosshairs** in the library, plus as many of your own as you like.
 - **Per-game profiles.** Pick a crosshair for each game, or set a game to *Hide*. Scopular switches the moment the game is focused.
 - **Global hotkeys:** on/off, next crosshair and previous crosshair (defaults: `Ctrl+Alt+F1`, `F2`, `F3`).
 - **Multi-monitor:** primary screen, the screen the game is on, or a specific screen. Optional centring on a windowed game, and pixel nudges.
