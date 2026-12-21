@@ -11,6 +11,7 @@ Pick a crosshair from the library or draw your own pixel by pixel, save as many 
 - **24 ready-made crosshairs** in the library, plus as many of your own as you like.
 - **Share codes.** Copy any crosshair as a short line of text and paste it to a friend. You can also import crosshair codes from Valorant and CS2.
 - **Per-game profiles.** Pick a crosshair for each game, or set a game to *Hide*. Scopular switches the moment the game is focused.
+- **Hide while aiming.** Optional, per game: the crosshair disappears while you hold the right mouse button and comes back when you let go.
 - **Global hotkeys:** on/off, next crosshair and previous crosshair (defaults: `Ctrl+Alt+F1`, `F2`, `F3`).
 - **Multi-monitor:** primary screen, the screen the game is on, or a specific screen. Optional centring on a windowed game, and pixel nudges.
 - **Tray app:** closing the window keeps the crosshair running. Optional start with Windows.
@@ -22,9 +23,10 @@ Scopular is its own transparent, click-through, always-on-top window. It:
 
 - never injects into or hooks a game, never reads or writes game memory, never touches game files;
 - never changes your mouse or keyboard input;
+- checks whether the right mouse button is down only while a game set to *Hide while aiming* is in front, with no mouse hook;
 - doesn't even open the game's process: it finds the focused game's name from a standard process-list snapshot.
 
-It also **does not hide itself from screen capture or anti-cheat screenshots**, on purpose. Some games and tournament rules don't allow crosshair overlays at all. That's their call: add the game on the Games tab and set it to **Hide**. Using any overlay is at your own risk under each game's rules.
+It also **does not hide itself from screen capture or anti-cheat screenshots**, on purpose. Some games and tournament rules don't allow crosshair overlays at all. That's their call: add the game on the Games tab and set it to **Never show**. Using any overlay is at your own risk under each game's rules.
 
 **Exclusive fullscreen:** no overlay can draw over a game running in true exclusive fullscreen. Use *Borderless* / *Windowed Fullscreen*. Scopular shows a tip if it thinks that's happening.
 
