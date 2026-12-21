@@ -26,6 +26,12 @@ impl Store {
         (store, warning)
     }
 
+    /// A store that is never saved to disk.
+    #[cfg(all(test, windows))]
+    pub fn for_test(cfg: Config) -> Arc<Store> {
+        Arc::new(Store { cfg: Mutex::new(cfg), dirty: AtomicBool::new(false), path: PathBuf::new() })
+    }
+
     pub fn lock(&self) -> MutexGuard<'_, Config> {
         // A panic while holding the lock shouldn't brick the app; keep going.
         self.cfg.lock().unwrap_or_else(|e| e.into_inner())

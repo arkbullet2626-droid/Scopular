@@ -421,7 +421,7 @@ impl Ctx {
                     .and_then(|id| all_crosshairs(cfg).position(|c| &c.id == id))
                     .map(|i| i as i32 + 1)
                     .unwrap_or(0),
-                hide: p.hide,
+                show: if p.hide { 2 } else { p.hide_on_aim as i32 },
             })
             .collect();
         ui.set_games(model(games));
@@ -495,7 +495,7 @@ impl Ctx {
             let hk = if cfg.hotkeys.toggle.is_empty() { String::new() } else { format!(" (or press {})", cfg.hotkeys.toggle) };
             format!("Crosshair is off. Use the switch at the top to turn it on{hk}.")
         } else if let Some(p) = s.profile.as_ref().filter(|_| cfg.profile_for(&s.focused_exe).is_some_and(|g| g.hide)) {
-            format!("Hidden while {p} is focused (set to Hide on the Games tab)")
+            format!("Hidden while {p} is focused (set to Never show on the Games tab)")
         } else if cfg.settings.only_listed_games {
             format!("Hidden: {exe} isn't on your Games list")
         } else {
@@ -621,7 +621,7 @@ fn add_profile(c: &Ctx, name: String, exe: String) {
             c.notice(&msg);
             return;
         }
-        cfg.profiles.push(GameProfile { id: new_id("game"), name: name.clone(), exe, crosshair: None, hide: false });
+        cfg.profiles.push(GameProfile { id: new_id("game"), name: name.clone(), exe, ..GameProfile::default() });
     }
     c.changed();
     c.refresh_all();
@@ -886,16 +886,21 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
         c.changed();
     });
 
-    ui.on_game_hide(|gi, hide| {
+    ui.on_game_show(|gi, show| {
         let c = ctx();
         {
             let mut cfg = c.store.lock();
             let Some(p) = cfg.profiles.get_mut(gi as usize) else { return };
-            p.hide = hide;
+            p.hide = show == 2;
+            p.hide_on_aim = show == 1;
         }
         c.changed();
-        let cfg = c.store.lock().clone();
-        c.refresh_games(&cfg);
+        // Update just this row: replacing the list would close its open menu.
+        let games = c.ui().get_games();
+        if let Some(mut g) = games.row_data(gi as usize) {
+            g.show = show;
+            games.set_row_data(gi as usize, g);
+        }
     });
 
     ui.on_remove_game(|gi| {

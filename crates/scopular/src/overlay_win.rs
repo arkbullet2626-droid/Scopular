@@ -38,6 +38,7 @@ const WM_APP_TRAY: u32 = WM_APP + 2;
 pub const WM_APP_SHOW: u32 = WM_APP + 3;
 
 const TIMER_TICK: usize = 1;
+const TIMER_AIM: usize = 2;
 const TRAY_ID: u32 = 1;
 const HK_TOGGLE: i32 = 1;
 const HK_NEXT: i32 = 2;
@@ -110,6 +111,10 @@ struct Engine {
     drawn: Option<(Style, u32)>,
     pos: (i32, i32),
     shown: bool,
+    /// The focused game wants the crosshair gone while aiming, so TIMER_AIM runs.
+    aim_watch: bool,
+    /// The right mouse button is down in such a game.
+    aiming: bool,
     registered: [String; 3],
     hotkey_errors: [Option<String>; 3],
     icon: HICON,
@@ -185,6 +190,8 @@ fn run(store: Arc<Store>, sink: Sink, rx: Receiver<Cmd>, hwnd_tx: Sender<usize>)
                 drawn: None,
                 pos: (i32::MIN, i32::MIN),
                 shown: false,
+                aim_watch: false,
+                aiming: false,
                 registered: Default::default(),
                 hotkey_errors: Default::default(),
                 icon,
@@ -251,6 +258,10 @@ unsafe extern "system" fn msg_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_APP_SHOW => {
             with_engine(|e| (e.sink)(UiEvent::ShowWindow));
+            0
+        }
+        WM_TIMER if wp == TIMER_AIM => {
+            with_engine(|e| e.check_aim());
             0
         }
         WM_TIMER if wp == TIMER_TICK => {
@@ -355,6 +366,7 @@ impl Engine {
                 UnhookWinEvent(self.hook);
             }
             KillTimer(self.msg, TIMER_TICK);
+            KillTimer(self.msg, TIMER_AIM);
         }
     }
 
@@ -468,6 +480,7 @@ impl Engine {
 
         let mut warning = None;
         let want_visible = resolved.visible && style.is_some_and(|s| !s.is_empty());
+        self.watch_aim(want_visible && resolved.hide_on_aim);
         if want_visible {
             let style = style.unwrap();
             let size = render::canvas_size(&style);
@@ -487,15 +500,7 @@ impl Engine {
                 }
                 self.pos = pos;
             }
-            unsafe {
-                if !self.shown {
-                    ShowWindow(self.overlay, SW_SHOWNOACTIVATE);
-                    self.shown = true;
-                }
-                // Games and other overlays can push us down; climb back on top.
-                SetWindowPos(self.overlay, HWND_TOPMOST, 0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-            }
+            self.set_shown(!self.aiming);
             if settings.fullscreen_tips && !own && exclusive_fullscreen() {
                 let game = exe.clone().unwrap_or_else(|| "This game".into());
                 // Windows can report this for "fullscreen optimized" games too,
@@ -509,9 +514,8 @@ impl Engine {
                 }
                 warning = Some(text);
             }
-        } else if self.shown {
-            unsafe { ShowWindow(self.overlay, SW_HIDE) };
-            self.shown = false;
+        } else {
+            self.set_shown(false);
         }
 
         let status = Status {
@@ -525,6 +529,46 @@ impl Engine {
         if status != self.status {
             self.status = status.clone();
             (self.sink)(UiEvent::Status(status));
+        }
+    }
+
+    fn set_shown(&mut self, show: bool) {
+        unsafe {
+            if show != self.shown {
+                ShowWindow(self.overlay, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+                self.shown = show;
+            }
+            if show {
+                // Games and other overlays can push us down; climb back on top.
+                SetWindowPos(self.overlay, HWND_TOPMOST, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
+        }
+    }
+
+    /// Starts or stops watching the right mouse button. It is only watched
+    /// while a game with "Hide while aiming" is in front.
+    fn watch_aim(&mut self, on: bool) {
+        if on != self.aim_watch {
+            self.aim_watch = on;
+            unsafe {
+                if on {
+                    SetTimer(self.msg, TIMER_AIM, 10, None);
+                } else {
+                    KillTimer(self.msg, TIMER_AIM);
+                }
+            }
+        }
+        self.aiming = on && right_button_down();
+    }
+
+    /// Runs every 10-16 ms while watching. Asking Windows whether the button is
+    /// down needs no mouse hook, so it can't slow down or change any input.
+    fn check_aim(&mut self) {
+        let down = right_button_down();
+        if self.aim_watch && down != self.aiming {
+            self.aiming = down;
+            self.set_shown(!down);
         }
     }
 
@@ -597,8 +641,137 @@ impl Engine {
     }
 }
 
+fn right_button_down() -> bool {
+    unsafe { GetAsyncKeyState(VK_RBUTTON as i32) < 0 }
+}
+
 /// True while a Direct3D app owns the screen in exclusive fullscreen.
 fn exclusive_fullscreen() -> bool {
     let mut state: QUERY_USER_NOTIFICATION_STATE = 0;
     unsafe { SHQueryUserNotificationState(&mut state) >= 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN }
+}
+
+/// Runs the real overlay against real mouse and keyboard input. Needs a
+/// desktop and takes over the mouse for a few seconds, so it only runs when asked:
+/// `cargo test -p scopular -- --ignored --nocapture`
+#[cfg(test)]
+mod desktop_test {
+    use super::*;
+    use scopular_core::{Config, GameProfile};
+    use std::time::{Duration, Instant};
+
+    /// Keeps the test's own window responsive until `done` or the time is up.
+    /// Returns how long it took, or `None`.
+    fn wait(limit_ms: u64, mut done: impl FnMut() -> bool) -> Option<Duration> {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(limit_ms) {
+            unsafe {
+                let mut m: MSG = std::mem::zeroed();
+                while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
+            }
+            if done() {
+                return Some(start.elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        None
+    }
+
+    #[test]
+    #[ignore = "needs a real Windows desktop"]
+    fn overlay_on_a_real_desktop() {
+        platform::set_dpi_aware();
+        // The "game" is a window of this test program.
+        let exe = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        let mut cfg = Config::default(); // Classic: green, 2 px lines, 3 px gap
+        cfg.profiles.push(GameProfile { name: "Test game".into(), exe, hide_on_aim: true, ..Default::default() });
+        let store = Store::for_test(cfg);
+        let overlay = Overlay::start(store.clone(), Arc::new(|_| {}));
+
+        unsafe {
+            let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let (cx, cy) = (w / 2, h / 2);
+            let game = CreateWindowExW(
+                WS_EX_TOPMOST, wide("STATIC").as_ptr(), wide("Test game").as_ptr(), WS_POPUP | WS_VISIBLE,
+                0, 0, w, h, null_mut(), null_mut(), GetModuleHandleW(null()), null(),
+            );
+            wait(500, || false);
+            SetCursorPos(cx + 200, cy + 200);
+            // A click is the reliable way to become the focused window.
+            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            SetForegroundWindow(game);
+            assert!(wait(3000, || GetForegroundWindow() == game).is_some(), "test window never got focus");
+
+            let win = FindWindowW(wide(OVERLAY_CLASS).as_ptr(), null());
+            assert!(!win.is_null());
+            let visible = || IsWindowVisible(win) != 0;
+            let press = || mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+            let release = || mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+            assert!(wait(3000, visible).is_some(), "crosshair shows");
+            wait(700, || false); // let a tick pass with the game focused
+
+            // Centred on the true middle, drawn, on top, and clicks pass through.
+            let mut r: RECT = std::mem::zeroed();
+            GetWindowRect(win, &mut r);
+            assert_eq!(((r.left + r.right), (r.top + r.bottom)), (2 * cx, 2 * cy), "centre");
+            let screen = GetDC(null_mut());
+            let green = |x: i32, y: i32| GetPixel(screen, x, y) == 0x0000FF00;
+            for (dx, dy) in [(3, 0), (3, -1), (-4, 0), (0, 3), (-1, 3), (0, -4)] {
+                assert!(green(cx + dx, cy + dy), "line pixel at {dx},{dy}: {:06x}", GetPixel(screen, cx + dx, cy + dy));
+            }
+            assert!(!green(cx, cy), "gap is empty");
+            assert_eq!(WindowFromPoint(POINT { x: cx + 5, y: cy }), game, "clicks reach the game");
+
+            // Hide while aiming.
+            for _ in 0..3 {
+                press();
+                let t = wait(500, || !visible()).expect("hides while aiming");
+                wait(1200, || false);
+                assert!(!visible() && !green(cx + 3, cy), "stays hidden while held");
+                release();
+                let u = wait(500, visible).expect("comes back");
+                println!("hidden after {t:?}, back after {u:?}");
+                wait(200, || false);
+            }
+
+            // Turned off, the button does nothing.
+            store.lock().profiles[0].hide_on_aim = false;
+            overlay.refresh();
+            wait(300, || false);
+            press();
+            assert!(wait(700, || !visible()).is_none(), "off means off");
+            // Switched on while already holding the button.
+            store.lock().profiles[0].hide_on_aim = true;
+            overlay.refresh();
+            assert!(wait(500, || !visible()).is_some());
+            release();
+            assert!(wait(500, visible).is_some());
+
+            // Never show in this game.
+            store.lock().profiles[0].hide = true;
+            overlay.refresh();
+            assert!(wait(500, || !visible()).is_some(), "never show");
+            press();
+            release();
+            assert!(wait(400, visible).is_none(), "aiming doesn't bring it back");
+            store.lock().profiles[0].hide = false;
+            overlay.refresh();
+            assert!(wait(500, visible).is_some());
+
+            // The on/off hotkey (Ctrl+Alt+F1).
+            let keys = [VK_CONTROL, VK_MENU, VK_F1].map(|k| k as u8);
+            keys.iter().for_each(|k| keybd_event(*k, 0, 0, 0));
+            keys.iter().rev().for_each(|k| keybd_event(*k, 0, KEYEVENTF_KEYUP, 0));
+            assert!(wait(1000, || !visible()).is_some(), "hotkey turns it off");
+            assert!(!store.lock().enabled);
+
+            ReleaseDC(null_mut(), screen);
+            DestroyWindow(game);
+        }
+        overlay.quit();
+    }
 }

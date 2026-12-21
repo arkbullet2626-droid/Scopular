@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, "try/**"]
   pull_request:
   workflow_dispatch:
 
@@ -27,6 +27,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Try the overlay on a real desktop
+        run: cargo test -p scopular -- --ignored --nocapture
       - name: Build release exe
         run: cargo build --release -p scopular
       - uses: actions/upload-artifact@v4

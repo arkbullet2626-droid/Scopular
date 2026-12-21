@@ -54,11 +54,13 @@ pub struct GameProfile {
     pub crosshair: Option<String>,
     /// Hide the crosshair entirely while this game is focused.
     pub hide: bool,
+    /// Hide the crosshair while the right mouse button is held (aiming).
+    pub hide_on_aim: bool,
 }
 
 impl Default for GameProfile {
     fn default() -> Self {
-        Self { id: new_id("game"), name: String::new(), exe: String::new(), crosshair: None, hide: false }
+        Self { id: new_id("game"), name: String::new(), exe: String::new(), crosshair: None, hide: false, hide_on_aim: false }
     }
 }
 
@@ -160,6 +162,8 @@ pub fn new_id(prefix: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {
     pub visible: bool,
+    /// Take it off the screen while the right mouse button is held.
+    pub hide_on_aim: bool,
     pub crosshair_id: String,
     /// Name of the matched game profile, if any.
     pub profile: Option<String>,
@@ -222,7 +226,8 @@ impl Config {
                 Some(p) => !p.hide,
                 None => own_app_focused || !self.settings.only_listed_games,
             };
-        Resolved { visible, crosshair_id, profile: profile.map(|p| p.name.clone()) }
+        let hide_on_aim = profile.is_some_and(|p| p.hide_on_aim);
+        Resolved { visible, hide_on_aim, crosshair_id, profile: profile.map(|p| p.name.clone()) }
     }
 
     /// Steps to the next (`+1`) or previous (`-1`) crosshair, in the order of
@@ -420,6 +425,17 @@ mod tests {
         assert!(!exe_matches("r5apex.exe", "r5apex"));
         assert!(!exe_matches("", ""));
         assert!(!exe_matches(";", "x.exe"));
+    }
+
+    #[test]
+    fn hide_on_aim_only_applies_in_its_game() {
+        let mut c = with_profile(false, None);
+        assert!(!c.resolve(Some("EscapeFromTarkov.exe"), false).hide_on_aim, "off unless chosen");
+        c.profiles[0].hide_on_aim = true;
+        let r = c.resolve(Some("EscapeFromTarkov.exe"), false);
+        assert!(r.visible && r.hide_on_aim);
+        assert!(!c.resolve(Some("explorer.exe"), false).hide_on_aim);
+        assert_eq!(Config::from_json(&c.to_json()).unwrap(), c);
     }
 
     #[test]

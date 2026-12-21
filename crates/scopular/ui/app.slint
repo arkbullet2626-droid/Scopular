@@ -47,7 +47,8 @@ export struct GameItem {
     name: string,
     exe: string,
     crosshair-index: int,
-    hide: bool,
+    // 0 always, 1 hidden while aiming, 2 never
+    show: int,
 }
 
 component NavTab inherits Rectangle {
@@ -377,7 +378,7 @@ export component AppWindow inherits Window {
     callback refresh-running();
     callback add-exe(string);
     callback game-crosshair(int, int);
-    callback game-hide(int, bool);
+    callback game-show(int, int);
     callback remove-game(int);
 
     callback hotkey-captured(int, string, bool, bool, bool, bool);
@@ -1008,7 +1009,7 @@ export component AppWindow inherits Window {
                             for g[i] in root.games: VerticalLayout {
                                 HorizontalLayout {
                                     height: 56px;
-                                    spacing: 16px;
+                                    spacing: 12px;
                                     padding-right: 12px;
                                     VerticalLayout {
                                         alignment: center;
@@ -1019,8 +1020,8 @@ export component AppWindow inherits Window {
                                     VerticalLayout {
                                         alignment: center;
                                         ComboBox {
-                                            width: 184px;
-                                            enabled: !g.hide;
+                                            width: 168px;
+                                            enabled: g.show != 2;
                                             model: root.crosshair-choices;
                                             current-index: g.crosshair-index;
                                             selected => { root.game-crosshair(i, self.current-index); }
@@ -1028,7 +1029,12 @@ export component AppWindow inherits Window {
                                     }
                                     VerticalLayout {
                                         alignment: center;
-                                        OToggle { text: "Hide"; checked: g.hide; toggled(v) => { root.game-hide(i, v); } }
+                                        ComboBox {
+                                            width: 168px;
+                                            model: ["Always show", "Hide while aiming", "Never show"];
+                                            current-index: g.show;
+                                            selected => { root.game-show(i, self.current-index); }
+                                        }
                                     }
                                     VerticalLayout {
                                         alignment: center;
@@ -1081,7 +1087,8 @@ export component AppWindow inherits Window {
                             OButton { text: "Add"; clicked => { root.add-exe(exe-field.text); exe-field.text = ""; } }
                         }
                         Rectangle { height: 8px; }
-                        Hint { text: "Some games and tournaments ban overlays. Switch on Hide for those."; }
+                        Hint { text: "Hide while aiming takes the crosshair away while you hold the right mouse button."; }
+                        Hint { text: "Some games and tournaments ban overlays. Pick Never show for those."; }
                     }
                 }
             }
