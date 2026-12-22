@@ -22,6 +22,11 @@ export global Theme {
     // Warnings, errors and destructive buttons only.
     out property <color> warn: #FF9466;
     out property <color> green: #5BE3A6;
+    // The crosshair's on/off button.
+    out property <color> on: #2FD37C;
+    out property <color> on-hover: #5BE098;
+    out property <color> off: #D8343C;
+    out property <color> off-hover: #E8545B;
 }
 
 export component Heading inherits Text {
@@ -113,6 +118,36 @@ export component OToggle inherits Rectangle {
         overflow: elide;
     }
     TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+// The main switch: the whole button is green when on and red when off. It also
+// says so in words, for people who can't tell the two colours apart.
+export component PowerButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled(bool);
+    width: 124px;
+    height: 32px;
+    border-radius: 3px;
+    background: root.checked ? (ta.has-hover ? Theme.on-hover : Theme.on) : (ta.has-hover ? Theme.off-hover : Theme.off);
+    accessible-role: switch;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggled(!root.checked); }
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text + (root.checked ? " on" : " off");
+        color: root.checked ? Theme.on-accent : Theme.text;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.toggled(!root.checked); }
     }

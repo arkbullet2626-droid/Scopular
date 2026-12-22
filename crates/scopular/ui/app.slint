@@ -1,7 +1,7 @@
 import { ComboBox, ScrollView } from "std-widgets.slint";
 import "../../../assets/fonts/Manrope-Medium.ttf";
 import "../../../assets/fonts/Manrope-Bold.ttf";
-import { Theme, Heading, Hint, Rule, OButton, Switch, OToggle, Segments, OSlider, ColorPick, OField, NameField, Group, DiscordGlyph } from "widgets.slint";
+import { Theme, Heading, Hint, Rule, OButton, OToggle, PowerButton, Segments, OSlider, ColorPick, OField, NameField, Group, DiscordGlyph } from "widgets.slint";
 
 // Mirror of the Rust crosshair style. Opacities are whole percents.
 export struct XStyle {
@@ -466,14 +466,9 @@ export component AppWindow inherits Window {
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                Text {
-                    text: "Crosshair";
-                    color: root.enabled ? Theme.text : Theme.text2;
-                    vertical-alignment: center;
-                }
                 VerticalLayout {
                     alignment: center;
-                    Switch { checked: root.enabled; toggled(v) => { root.toggle-enabled(v); } }
+                    PowerButton { text: "Crosshair"; checked: root.enabled; toggled(v) => { root.toggle-enabled(v); } }
                 }
                 Rectangle { width: 8px; }
                 VerticalLayout {
