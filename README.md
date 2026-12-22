@@ -10,7 +10,7 @@ Pick a crosshair from the library or draw your own pixel by pixel, save as many 
 - **Or build it from shapes:** lines, dot, outer lines, circle, outline, any colour, rotation. Any shape can be turned into pixels.
 - **24 ready-made crosshairs** in the library, plus as many of your own as you like.
 - **Share codes.** Copy any crosshair as a short line of text and paste it to a friend. You can also import crosshair codes from Valorant and CS2.
-- **Per-game profiles.** Pick a crosshair for each game, or set a game to *Hide*. Scopular switches the moment the game is focused.
+- **Per-game profiles.** Pick a crosshair for each game, or set a game to *Never show*. Scopular switches the moment the game is focused.
 - **Hide while aiming.** Optional, per game: the crosshair disappears while you hold the right mouse button and comes back when you let go.
 - **Global hotkeys:** on/off, next crosshair and previous crosshair (defaults: `Ctrl+Alt+F1`, `F2`, `F3`).
 - **Multi-monitor:** primary screen, the screen the game is on, or a specific screen. Optional centring on a windowed game, and pixel nudges.
@@ -52,3 +52,5 @@ Questions, bugs, ideas: [Opifex Discord](https://discord.gg/u6D34HzhQx). For age
 ## Licence
 
 MIT. See [LICENSE](LICENSE). The Discord glyph is from [simple-icons](https://simpleicons.org) (CC0). The app uses the [Manrope](https://github.com/googlefonts/manrope) font, under the [SIL Open Font License](assets/fonts/OFL.txt).
+
+<a href="https://slint.dev"><img src="assets/made-with-slint.svg" alt="Made with Slint" width="130"></a>
