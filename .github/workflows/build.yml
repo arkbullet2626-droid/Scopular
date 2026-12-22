@@ -28,7 +28,7 @@ jobs:
       - name: Test
         run: cargo test --workspace
       - name: Try the overlay on a real desktop
-        run: cargo test -p scopular -- --ignored --nocapture
+        run: cargo test -p scopular -- --ignored --nocapture --test-threads=1
       - name: Build release exe
         run: cargo build --release -p scopular
       - uses: actions/upload-artifact@v4

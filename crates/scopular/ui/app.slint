@@ -36,6 +36,9 @@ export struct XStyle {
     outline-opacity: int,
     outline-color: color,
     outline-hex: string,
+    picture-size: int,
+    picture-sharp: bool,
+    picture-recolor: bool,
 }
 
 export struct PresetItem {
@@ -292,6 +295,8 @@ export component AppWindow inherits Window {
     in property <string> status-line;
     in property <string> warning;
     in property <string> notice;
+    // Files are being dragged over the window.
+    in property <bool> dropping;
 
     // Crosshairs
     in property <[PresetItem]> presets;
@@ -315,7 +320,11 @@ export component AppWindow inherits Window {
     in property <image> import-thumb;
 
     // Design canvas. canvas-cell is one crosshair pixel, in real screen pixels.
-    in property <bool> pixel-mode;
+    // 0 shape, 1 pixels, 2 picture
+    in property <int> mode;
+    property <bool> pixel-mode: root.mode == 1;
+    // The picture's own longest side.
+    in property <int> picture-native;
     in property <image> canvas-image;
     in property <int> canvas-n: 32;
     in property <int> canvas-cell: 1;
@@ -375,7 +384,9 @@ export component AppWindow inherits Window {
     callback canvas-resized(int, int);
     // width, height, distance from the top of the window
     callback page-resized(int, int, int);
-    callback set-pixel-mode(bool);
+    callback set-mode(int);
+    // Asks for a PNG: a new crosshair, or for the one being edited.
+    callback pick-png(bool);
     // phase (0 press, 1 drag, 2 release), column, row, erase
     callback paint(int, int, int, bool);
     callback undo();
@@ -425,8 +436,10 @@ export component AppWindow inherits Window {
     }
     function copy-code() {
         clip-box.text = root.share-code();
-        clip-box.select-all();
-        clip-box.copy();
+        if (clip-box.text != "") {
+            clip-box.select-all();
+            clip-box.copy();
+        }
     }
 
     VerticalLayout {
@@ -522,12 +535,17 @@ export component AppWindow inherits Window {
                     padding-bottom: 12px;
                     spacing: 8px;
                     if root.is-own: NameField {
-                        width: 180px;
+                        // Gives way to the buttons in a narrow window.
+                        min-width: 80px;
+                        preferred-width: 180px;
+                        max-width: 180px;
                         name: root.preset-name;
                         edited(t) => { root.rename-preset(t); }
                     }
                     if !root.is-own: Text {
-                        width: 180px;
+                        min-width: 80px;
+                        preferred-width: 180px;
+                        max-width: 180px;
                         text: root.preset-name;
                         color: Theme.text;
                         font-size: 15px;
@@ -554,6 +572,7 @@ export component AppWindow inherits Window {
                     if root.is-own && root.confirm-delete: OButton { text: "Keep"; clicked => { root.confirm-delete = false; } }
                     Rectangle { horizontal-stretch: 1; }
                     OButton { text: "Import code"; clicked => { root.importing = !root.importing; root.check-import(""); } }
+                    OButton { text: "Import PNG"; clicked => { root.pick-png(false); } }
                     OButton { text: "New crosshair"; clicked => { root.new-preset(); root.page = 1; } }
                     Rectangle { width: 4px; }
                     VerticalLayout {
@@ -775,9 +794,9 @@ export component AppWindow inherits Window {
                                 edited(t) => { root.rename-preset(t); }
                             }
                             Segments {
-                                labels: ["Shape", "Pixels"];
-                                on: [!root.pixel-mode, root.pixel-mode];
-                                picked(i) => { root.set-pixel-mode(i == 1); }
+                                labels: ["Shape", "Pixels", "PNG"];
+                                on: [root.mode == 0, root.mode == 1, root.mode == 2];
+                                picked(i) => { root.set-mode(i); }
                             }
                         }
                         Rule { }
@@ -787,6 +806,39 @@ export component AppWindow inherits Window {
                                 padding-left: 16px;
                                 padding-right: 16px;
                                 alignment: start;
+                                if root.mode == 2: VerticalLayout {
+                                    Group {
+                                        title: "PNG";
+                                        OSlider {
+                                            label: "Size"; min: 4; max: 256;
+                                            value: root.xstyle.picture-size;
+                                            changed(v) => { root.xstyle.picture-size = v; root.style-edited(); }
+                                        }
+                                        OToggle {
+                                            text: "Hard edges when enlarged";
+                                            checked: root.xstyle.picture-sharp;
+                                            toggled(v) => { root.xstyle.picture-sharp = v; root.style-edited(); }
+                                        }
+                                        OToggle {
+                                            text: "Use one colour";
+                                            checked: root.xstyle.picture-recolor;
+                                            toggled(v) => { root.xstyle.picture-recolor = v; root.style-edited(); }
+                                        }
+                                        HorizontalLayout {
+                                            padding-top: 4px;
+                                            spacing: 8px;
+                                            OButton {
+                                                horizontal-stretch: 1;
+                                                text: "Original size";
+                                                enabled: root.xstyle.picture-size != root.picture-native;
+                                                clicked => { root.xstyle.picture-size = root.picture-native; root.style-edited(); }
+                                            }
+                                            OButton { horizontal-stretch: 1; text: "Change PNG"; clicked => { root.pick-png(true); } }
+                                        }
+                                        Hint { text: "The middle of the PNG is where you aim. Drop a PNG on this window to add it as a new crosshair."; }
+                                    }
+                                    Rule { }
+                                }
                                 if root.pixel-mode: VerticalLayout {
                                     Group {
                                         title: "Draw";
@@ -829,7 +881,7 @@ export component AppWindow inherits Window {
                                 }
                                 Group {
                                     title: "Colour";
-                                    ColorPick {
+                                    if root.mode != 2 || root.xstyle.picture-recolor: ColorPick {
                                         value: root.xstyle.color;
                                         hex: root.xstyle.color-hex;
                                         picked(c, h) => {
@@ -844,7 +896,7 @@ export component AppWindow inherits Window {
                                         value: root.xstyle.opacity;
                                         changed(v) => { root.xstyle.opacity = v; root.style-edited(); }
                                     }
-                                    if !root.pixel-mode: OSlider {
+                                    if root.mode == 0: OSlider {
                                         label: "Rotation"; suffix: "°"; min: 0; max: 90;
                                         value: root.xstyle.rotation;
                                         changed(v) => { root.xstyle.rotation = v; root.style-edited(); }
@@ -857,7 +909,7 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 Rule { }
-                                if !root.pixel-mode: VerticalLayout {
+                                if root.mode == 0: VerticalLayout {
                                 Group {
                                     title: "Centre dot";
                                     has-switch: true;
@@ -1240,6 +1292,18 @@ export component AppWindow inherits Window {
                 vertical-alignment: center;
                 overflow: elide;
             }
+        }
+    }
+
+    if root.dropping: Rectangle {
+        background: Theme.bg.with-alpha(0.88);
+        border-width: 2px;
+        border-color: Theme.accent;
+        Text {
+            text: "Drop the PNG to add it as a crosshair";
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 700;
         }
     }
 

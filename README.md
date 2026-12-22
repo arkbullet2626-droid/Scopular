@@ -8,6 +8,7 @@ Pick a crosshair from the library or draw your own pixel by pixel, save as many 
 
 - **Draw your own, pixel by pixel.** Click to turn pixels on or off, drag to draw, with mirroring and undo. Canvas from 8 to 64 px.
 - **Or build it from shapes:** lines, dot, outer lines, circle, outline, any colour, rotation. Any shape can be turned into pixels.
+- **Or use your own PNG.** Drop it on the window, then set its size, colour, opacity and outline. It's kept inside your settings, so the original file can move.
 - **24 ready-made crosshairs** in the library, plus as many of your own as you like.
 - **Share codes.** Copy any crosshair as a short line of text and paste it to a friend. You can also import crosshair codes from Valorant and CS2.
 - **Per-game profiles.** Pick a crosshair for each game, or set a game to *Never show*. Scopular switches the moment the game is focused.

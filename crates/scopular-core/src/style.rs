@@ -3,6 +3,7 @@
 //! All sizes are in physical screen pixels, so a 2 px line is exactly 2 pixels
 //! on screen no matter what Windows display scaling is set to.
 
+use crate::picture::{Picture, MAX_SIDE, MIN_SIDE};
 use crate::pixels::PixelGrid;
 use serde::{Deserialize, Serialize};
 
@@ -133,7 +134,15 @@ impl Default for Outline {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// What a style draws. The other two are kept, so switching back loses nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Shape,
+    Pixels,
+    Picture,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Style {
     pub color: Rgb,
@@ -151,6 +160,9 @@ pub struct Style {
     pub custom: bool,
     #[serde(skip_serializing_if = "PixelGrid::is_empty")]
     pub pixels: PixelGrid,
+    /// The user's own PNG. While it's on, it goes before `custom`.
+    #[serde(skip_serializing_if = "Picture::is_none")]
+    pub picture: Picture,
 }
 
 impl Default for Style {
@@ -166,6 +178,7 @@ impl Default for Style {
             rotation: 0.0,
             custom: false,
             pixels: PixelGrid::default(),
+            picture: Picture::default(),
         }
     }
 }
@@ -182,6 +195,22 @@ pub mod limits {
 }
 
 impl Style {
+    /// A crosshair that is just this picture, as it is.
+    pub fn from_picture(picture: Picture) -> Self {
+        let outline = Outline { enabled: false, ..Outline::default() };
+        Self { outline, picture, ..Self::default() }
+    }
+
+    pub fn mode(&self) -> Mode {
+        if self.picture.on && self.picture.image.is_some() {
+            Mode::Picture
+        } else if self.custom {
+            Mode::Pixels
+        } else {
+            Mode::Shape
+        }
+    }
+
     /// Clamps every value into its valid range. Called after loading a config.
     pub fn sanitized(mut self) -> Self {
         use limits::*;
@@ -201,13 +230,16 @@ impl Style {
         self.outline.thickness = self.outline.thickness.clamp(1, OUTLINE);
         self.outline.opacity = op(self.outline.opacity);
         self.rotation = if self.rotation.is_finite() { self.rotation.clamp(0.0, 90.0) } else { 0.0 };
+        self.picture.size = self.picture.size.clamp(MIN_SIDE, MAX_SIDE);
         self
     }
 
     /// True when nothing at all would be drawn.
     pub fn is_empty(&self) -> bool {
-        if self.custom {
-            return self.pixels.is_empty();
+        match self.mode() {
+            Mode::Picture => return false,
+            Mode::Pixels => return self.pixels.is_empty(),
+            Mode::Shape => {}
         }
         let lines = |l: &Lines| {
             l.enabled && l.length > 0 && (l.arms.top || l.arms.bottom || l.arms.left || l.arms.right)

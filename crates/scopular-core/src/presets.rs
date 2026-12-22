@@ -305,7 +305,7 @@ mod tests {
         let lib = builtin();
         for (i, a) in lib.iter().enumerate() {
             assert!(!a.2.is_empty(), "{} draws nothing", a.0);
-            assert_eq!(a.2, a.2.sanitized(), "{} is out of range", a.0);
+            assert_eq!(a.2, a.2.clone().sanitized(), "{} is out of range", a.0);
             for b in &lib[i + 1..] {
                 assert!(a.0 != b.0 && a.1 != b.1 && a.2 != b.2, "{} duplicates {}", a.0, b.0);
             }

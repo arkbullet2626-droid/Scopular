@@ -9,10 +9,13 @@ use crate::shared::{Status, Store, UiEvent, DISCORD_URL, GITHUB_URL};
 use scopular_core::config::{exe_matches, is_library, library, new_id, DISPLAY_FOLLOW_GAME, DISPLAY_PRIMARY};
 use scopular_core::pixels::PixelGrid;
 use scopular_core::presets::KNOWN_GAMES;
-use scopular_core::style::{Arms, Circle, Dot, Lines, Outline};
-use scopular_core::{import, render, share, Config, Crosshair, Flow, GameProfile, Hotkey, Rgb, Style};
+use scopular_core::style::{Arms, Circle, Dot, Lines, Mode, Outline};
+use scopular_core::{
+    import, picture, render, share, Bitmap, Config, Crosshair, Flow, GameProfile, Hotkey, Picture, Rendered, Rgb, Style,
+};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -59,6 +62,8 @@ struct Ctx {
     /// Where the mouse last was over the page area.
     mouse: Cell<Option<(f32, f32)>>,
     told_about_tray: RefCell<bool>,
+    /// The file picker is open.
+    picking: Cell<bool>,
 }
 
 thread_local! {
@@ -120,6 +125,9 @@ fn to_x(s: &Style) -> XStyle {
         outline_opacity: pct(s.outline.opacity),
         outline_color: color(s.outline.color),
         outline_hex: s.outline.color.to_hex().into(),
+        picture_size: s.picture.size as i32,
+        picture_sharp: s.picture.sharp,
+        picture_recolor: s.picture.recolor,
     }
 }
 
@@ -158,9 +166,15 @@ fn from_x(x: &XStyle, base: &Style) -> Style {
             color: rgb(x.outline_color),
             opacity: frac(x.outline_opacity),
         },
-        // Drawn pixels aren't part of the window's copy.
+        // Drawn pixels and the PNG itself aren't part of the window's copy.
         custom: base.custom,
         pixels: base.pixels,
+        picture: Picture {
+            size: u(x.picture_size),
+            sharp: x.picture_sharp,
+            recolor: x.picture_recolor,
+            ..base.picture.clone()
+        },
     }
     .sanitized()
 }
@@ -174,9 +188,23 @@ fn even(v: f32) -> u32 {
     ((v / 2.0).round() as u32 * 2).max(2)
 }
 
+/// Renders a style. A PNG that can't be shown at double size or more is scaled
+/// to fill the box instead, so it's neither cut off nor tiny.
+fn render_to_fit(style: &Style, px: u32) -> Rendered {
+    let r = render(style);
+    let drawn = r.drawn_size();
+    if style.mode() != Mode::Picture || drawn * 2 <= px {
+        return r;
+    }
+    let mut fitted = style.clone();
+    // Even, like the box it goes in, and with room for the outline.
+    fitted.picture.size = px.saturating_sub(12) & !1;
+    render(&fitted)
+}
+
 /// `px` real screen pixels square. Only even zooms, so every side matches.
 fn thumb(style: &Style, px: u32, scale: f32) -> Image {
-    let r = render(style);
+    let r = render_to_fit(style, px);
     let drawn = r.drawn_size();
     let mut zoom = even(4.0 * scale);
     while zoom > 2 && drawn * zoom > px {
@@ -186,6 +214,28 @@ fn thumb(style: &Style, px: u32, scale: f32) -> Image {
         zoom = 1;
     }
     Image::from_rgba8_premultiplied(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&r.zoomed(zoom, px), px, px))
+}
+
+/// The app window's handle, for dialogs that belong to it.
+fn platform_window(ui: &AppWindow) -> isize {
+    use slint::winit_030::{winit::raw_window_handle::*, WinitWindowAccessor};
+    let handle = |w: &slint::winit_030::winit::window::Window| match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    };
+    ui.window().with_winit_window(handle).flatten().unwrap_or(0)
+}
+
+/// Loads a PNG file, or says what's wrong with it.
+fn read_png(path: &Path) -> Result<Bitmap, String> {
+    let size = std::fs::metadata(path).map_err(|e| format!("Couldn't open that file: {e}"))?;
+    if size.is_dir() {
+        return Err("That's a folder. Drop a PNG picture instead.".into());
+    }
+    if size.len() > picture::MAX_FILE {
+        return Err("That file is too big for a crosshair.".into());
+    }
+    Bitmap::open(&std::fs::read(path).map_err(|e| format!("Couldn't open that file: {e}"))?)
 }
 
 fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
@@ -316,7 +366,7 @@ impl Ctx {
     fn refresh_design(&self, style: &Style) {
         let ui = self.ui();
         let r = render(style);
-        let n = if style.custom {
+        let n = if style.mode() == Mode::Pixels {
             style.pixels.size()
         } else {
             // Zoom out in steps, so the view doesn't jump on every slider move.
@@ -332,7 +382,12 @@ impl Ctx {
         let px = even(48.0 * ui.window().scale_factor());
         ui.set_actual_image(image(&r.preview(self.backdrop(), 1, px), px, px));
         ui.set_actual_px(px as i32);
-        ui.set_pixel_mode(style.custom);
+        ui.set_mode(match style.mode() {
+            Mode::Shape => 0,
+            Mode::Pixels => 1,
+            Mode::Picture => 2,
+        });
+        ui.set_picture_native(style.picture.image.as_ref().map_or(0, |i| i.longest() as i32));
         ui.set_grid_size(style.pixels.size() as i32);
         ui.set_mixed_parity(render::mixed_parity(style));
         ui.set_can_undo(!self.undo.borrow().is_empty());
@@ -347,7 +402,7 @@ impl Ctx {
 
     fn active_style(&self) -> Option<Style> {
         let cfg = self.store.lock();
-        cfg.crosshair(&cfg.active).map(|c| c.style)
+        cfg.crosshair(&cfg.active).map(|c| c.style.clone())
     }
 
     /// Changes the active crosshair and saves it. A library crosshair becomes a
@@ -374,7 +429,7 @@ impl Ctx {
 
     /// Saves a new style for the active crosshair and redraws what shows it.
     fn put_style(&self, style: Style) {
-        if self.active_style() == Some(style) || self.change_active(|c| c.style = style) {
+        if self.active_style().as_ref() == Some(&style) || self.change_active(|c| c.style = style.clone()) {
             return;
         }
         self.refresh_design(&style);
@@ -558,12 +613,62 @@ impl Ctx {
     fn apply_style(&self, x: &XStyle) {
         let Some(old) = self.active_style() else { return };
         let style = from_x(x, &old);
-        self.put_style(style);
         // Keep the window's copy in canonical (clamped) form.
         let canon = to_x(&style);
+        self.put_style(style);
         if canon != *x {
             self.ui().set_xstyle(canon);
         }
+    }
+
+    /// Uses a PNG as a new crosshair in Yours, or for the one being edited.
+    fn use_png(&self, path: &Path, replace: bool) {
+        let bitmap = match read_png(path) {
+            Ok(b) => b,
+            Err(e) => return self.notice(&e),
+        };
+        let solid = bitmap.is_solid();
+        let picture = Picture::new(bitmap);
+        let ui = self.ui();
+        if replace {
+            let Some(mut style) = self.active_style() else { return };
+            if style.picture.image.is_none() {
+                style.outline.enabled = false; // PNGs usually have their own edges
+            }
+            style.picture = picture;
+            ui.set_xstyle(to_x(&style));
+            self.put_style(style);
+            ui.set_page(DESIGN_PAGE);
+        } else {
+            let name: String = path.file_stem().unwrap_or_default().to_string_lossy().trim().chars().take(40).collect();
+            let name = if name.is_empty() { "My PNG".to_string() } else { name };
+            self.store.lock().add(Crosshair { id: new_id("xh"), name: name.clone(), style: Style::from_picture(picture) });
+            self.changed();
+            self.refresh_all();
+            ui.set_page(DESIGN_PAGE);
+            self.notice(&format!("Added {name} to Yours."));
+        }
+        if solid {
+            self.notice("This PNG has no see-through parts, so it will cover what you aim at.");
+        }
+    }
+
+    /// Opens the file picker on its own thread, so the window keeps drawing.
+    fn pick_png(&self, replace: bool) {
+        if self.picking.replace(true) {
+            return;
+        }
+        let owner = platform_window(&self.ui());
+        std::thread::spawn(move || {
+            let path = platform::pick_png(owner);
+            let _ = slint::invoke_from_event_loop(move || {
+                let c = ctx();
+                c.picking.set(false);
+                if let Some(path) = path {
+                    c.use_png(&path, replace);
+                }
+            });
+        });
     }
 
     fn handle_event(&self, ev: UiEvent) {
@@ -755,6 +860,10 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
             cfg.crosshair(&cfg.active).map(|x| (x.name.clone(), share::encode(&x.name, &x.style)))
         };
         let Some((name, code)) = code else { return SharedString::default() };
+        let Some(code) = code else {
+            c.notice("This PNG is too detailed for a code. Make it smaller, or send the PNG file instead.");
+            return SharedString::default();
+        };
         c.notice(&format!("Copied the code for {name}. Paste it anywhere to share it."));
         code.into()
     });
@@ -764,8 +873,8 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
         let ui = c.ui();
         match c.read_code(&text) {
             Ok(i) => {
-                let r = render(&i.style);
                 let px = even(48.0 * ui.window().scale_factor());
+                let r = render_to_fit(&i.style, px);
                 let zoom = if r.drawn_size() * 2 <= px { 2 } else { 1 };
                 ui.set_import_thumb(image(&r.preview(c.backdrop(), zoom, px), px, px));
                 ui.set_import_message(i.name.into());
@@ -865,6 +974,13 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
             match event {
                 WindowEvent::CursorMoved { position, .. } => ctx().mouse_moved(Some((position.x as f32, position.y as f32))),
                 WindowEvent::CursorLeft { .. } => ctx().mouse_moved(None),
+                WindowEvent::HoveredFile(_) => ctx().ui().set_dropping(true),
+                WindowEvent::HoveredFileCancelled => ctx().ui().set_dropping(false),
+                WindowEvent::DroppedFile(path) => {
+                    let c = ctx();
+                    c.ui().set_dropping(false);
+                    c.use_png(path, false);
+                }
                 _ => {}
             }
             EventResult::Propagate
@@ -881,11 +997,21 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
         }
     });
 
-    ui.on_set_pixel_mode(|on| {
+    ui.on_pick_png(|replace| ctx().pick_png(replace));
+
+    ui.on_set_mode(|mode| {
         let c = ctx();
         let Some(mut style) = c.active_style() else { return };
-        style.custom = on;
-        if on && style.pixels.is_empty() {
+        if mode == 2 {
+            if style.picture.image.is_none() {
+                return c.pick_png(true);
+            }
+            style.picture.on = true;
+            return c.put_style(style);
+        }
+        style.picture.on = false;
+        style.custom = mode == 1;
+        if style.custom && style.pixels.is_empty() {
             let (pixels, cropped) = render::trace(&style);
             style.pixels = pixels;
             if cropped {
@@ -1207,6 +1333,7 @@ pub fn run(store: Arc<Store>, load_warning: Option<String>, start_hidden: bool) 
         flow_time: Cell::new(Instant::now()),
         mouse: Cell::new(None),
         told_about_tray: RefCell::new(false),
+        picking: Cell::new(false),
     });
     CTX.with(|x| *x.borrow_mut() = Some(c.clone()));
     wire(&ui, &c);
@@ -1252,9 +1379,9 @@ mod tests {
 
     #[test]
     fn style_round_trips_through_window() {
-        for s in library().iter().map(|c| c.style) {
+        for s in library().iter().map(|c| c.style.clone()) {
             let back = from_x(&to_x(&s), &s);
-            assert_eq!(back, s.sanitized());
+            assert_eq!(back, s.clone().sanitized());
         }
     }
 

@@ -475,11 +475,11 @@ impl Engine {
             let c = self.store.lock();
             let r = c.resolve(exe.as_deref(), own);
             let xh = c.crosshair(&r.crosshair_id).cloned();
-            (r, xh.as_ref().map(|x| x.style), xh.map(|x| x.name).unwrap_or_default(), c.settings.clone())
+            (r, xh.as_ref().map(|x| x.style.clone()), xh.map(|x| x.name).unwrap_or_default(), c.settings.clone())
         };
 
         let mut warning = None;
-        let want_visible = resolved.visible && style.is_some_and(|s| !s.is_empty());
+        let want_visible = resolved.visible && style.as_ref().is_some_and(|s| !s.is_empty());
         self.watch_aim(want_visible && resolved.hide_on_aim);
         if want_visible {
             let style = style.unwrap();
@@ -490,7 +490,7 @@ impl Engine {
             // on it, which is the true centre of an even-width screen.
             let half = (size / 2) as i32;
             let pos = (cx - half, cy - half);
-            if self.drawn.map(|d| d.0) != Some(style) {
+            if self.drawn.as_ref().map(|d| &d.0) != Some(&style) {
                 self.draw(&render(&style), pos);
                 self.drawn = Some((style, size));
             } else if pos != self.pos {
@@ -738,6 +738,28 @@ mod desktop_test {
                 println!("hidden after {t:?}, back after {u:?}");
                 wait(200, || false);
             }
+
+            // A PNG crosshair: every solid pixel lands exactly where it should.
+            let png = include_bytes!("../../../assets/logo/png/icon-48.png");
+            let style = scopular_core::Style::from_picture(scopular_core::Picture::new(scopular_core::Bitmap::open(png).unwrap()));
+            let want = render(&style);
+            store.lock().add(scopular_core::Crosshair { id: "png".into(), name: "PNG".into(), style });
+            overlay.refresh();
+            wait(500, || false);
+            let (left, top) = (cx - want.size as i32 / 2, cy - want.size as i32 / 2);
+            let mut solid = 0;
+            for (x, y) in (0..want.size).flat_map(|y| (0..want.size).map(move |x| (x, y))) {
+                let [r, g, b, a] = want.pixel(x, y).map(u32::from);
+                if a == 255 {
+                    solid += 1;
+                    assert_eq!(GetPixel(screen, left + x as i32, top + y as i32), r | g << 8 | b << 16, "PNG pixel at {x},{y}");
+                }
+            }
+            println!("PNG crosshair: {solid} solid pixels match");
+            assert!(solid > 100);
+            store.lock().active = "lib:classic".into();
+            overlay.refresh();
+            assert!(wait(1000, || green(cx + 3, cy)).is_some(), "back to the first crosshair");
 
             // Turned off, the button does nothing.
             store.lock().profiles[0].hide_on_aim = false;

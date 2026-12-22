@@ -128,7 +128,7 @@ fn valorant(code: &str) -> Result<Style, String> {
 /// they become a drawing.
 fn draw_uneven(style: &Style, lengths: [(u32, u32); 2]) -> Style {
     let part = |down: bool| {
-        let mut s = *style;
+        let mut s = style.clone();
         for (l, len) in [&mut s.inner, &mut s.outer].into_iter().zip(lengths) {
             l.length = if down { len.1 } else { len.0 };
             l.arms = Arms { top: down, bottom: down, left: !down, right: !down };
@@ -141,7 +141,7 @@ fn draw_uneven(style: &Style, lengths: [(u32, u32); 2]) -> Style {
     for (x, y) in b.resized(n).unwrap_or(b).lit() {
         pixels.set(x, y, true);
     }
-    Style { custom: true, pixels, ..*style }
+    Style { custom: true, pixels, ..style.clone() }
 }
 
 // ───────────── CS2 ─────────────
@@ -282,7 +282,7 @@ mod tests {
 
     /// Does this style draw exactly these pixels?
     fn draws(style: &Style, grid: &PixelGrid) -> bool {
-        let r = render(&Style { outline: Outline { enabled: false, ..style.outline }, ..*style });
+        let r = render(&Style { outline: Outline { enabled: false, ..style.outline }, ..style.clone() });
         let shift = (r.size as i32 - grid.size() as i32) / 2;
         (0..r.size as i32).all(|y| {
             (0..r.size as i32).all(|x| (r.pixel(x as u32, y as u32)[3] > 0) == grid.get(x - shift, y - shift))
@@ -372,7 +372,7 @@ mod tests {
     fn junk_gets_a_message_not_a_crash() {
         for t in ["hello", "CS", "CSGO-", "CSGO-aaaaa-aaaaa-aaaaa-aaaaa-aaaaa", "0;;;;", "0;P;0l;NaN;c;-9;1b;x", "SCP", "SCP1-", "日本語", "CS日本", "0;P;c;8;u;日本"] {
             if let Ok(i) = parse(t, 0) {
-                assert_eq!(i.style, i.style.sanitized(), "{t}");
+                assert_eq!(i.style, i.style.clone().sanitized(), "{t}");
             }
         }
         assert!(parse("CSH2Rx7cGRU5apQ4VSnZwjsr9RyLEiOrCAaVYWYvW6dz7J", 1080).is_err(), "checksum");

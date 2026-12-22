@@ -13,7 +13,7 @@
 //! sharp; round dots, circles and rotated shapes use anti-aliasing.
 
 use crate::pixels::{PixelGrid, DEFAULT_GRID, MAX_GRID};
-use crate::style::{Lines, Rgb, Style};
+use crate::style::{Lines, Mode, Rgb, Style};
 
 /// A rendered crosshair: `size` x `size` premultiplied RGBA pixels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,8 +92,10 @@ impl Rendered {
 /// thickness can't be centred there without blurring, so those use the middle
 /// pixel instead. Decided by inner lines, else outer lines, else the dot.
 pub fn corner_centered(style: &Style) -> bool {
-    if style.custom {
-        return style.pixels.size().is_multiple_of(2);
+    match style.mode() {
+        Mode::Pixels => return style.pixels.size().is_multiple_of(2),
+        Mode::Picture => return picture_side(style).is_multiple_of(2),
+        Mode::Shape => {}
     }
     let on = |l: &Lines| l.enabled && l.length > 0 && (l.arms.top || l.arms.bottom || l.arms.left || l.arms.right);
     if on(&style.inner) {
@@ -112,7 +114,7 @@ pub fn corner_centered(style: &Style) -> bool {
 /// True when some part has the other odd/even thickness than the main part,
 /// so it can't be perfectly centred (the designer shows a tip).
 pub fn mixed_parity(style: &Style) -> bool {
-    if style.custom {
+    if style.mode() != Mode::Shape {
         return false;
     }
     let corner = corner_centered(style);
@@ -145,12 +147,20 @@ fn extent(style: &Style) -> f32 {
     r
 }
 
+/// Longest side of the picture on screen.
+fn picture_side(style: &Style) -> u32 {
+    let (w, h) = style.picture.shown_size();
+    w.max(h)
+}
+
 /// Side length of the overlay image: odd for pixel-centred crosshairs, even
 /// for corner-centred ones.
 pub fn canvas_size(style: &Style) -> u32 {
-    if style.custom {
-        let o = if style.outline.enabled { style.outline.thickness } else { 0 };
-        return style.pixels.size() + 2 * (o + 1);
+    let o = if style.outline.enabled { style.outline.thickness } else { 0 };
+    match style.mode() {
+        Mode::Pixels => return style.pixels.size() + 2 * (o + 1),
+        Mode::Picture => return picture_side(style) + 2 * (o + 1),
+        Mode::Shape => {}
     }
     let mut r = extent(style);
     if style.rotation != 0.0 {
@@ -343,6 +353,34 @@ impl Layers {
         }
     }
 
+    /// Draws the user's picture around the aim point, plus its outline.
+    fn add_picture(&mut self, style: &Style, o: u32) {
+        let n = self.raster.n as usize;
+        let (w, h) = style.picture.shown_size();
+        let (w, h) = (w as usize, h as usize);
+        // When only one side is odd, that one leans up/left by half a pixel.
+        let (left, top) = ((n - w) / 2, (n - h) / 2);
+        let c = [style.color.r, style.color.g, style.color.b].map(|v| v as f32 / 255.0);
+        for (i, p) in style.picture.scaled().into_iter().enumerate() {
+            let at = (top + i / w) * n + left + i % w;
+            let a = p[3];
+            let p = if style.picture.recolor { [c[0] * a, c[1] * a, c[2] * a, a] } else { p };
+            self.fill[at] = p.map(|v| v * style.opacity);
+            self.fill_cov[at] = a;
+        }
+        if o == 0 {
+            return;
+        }
+        // Spread the solid parts by `o` pixels, sideways and then up and down.
+        let near = |i: usize| i.saturating_sub(o as usize)..(i + o as usize + 1).min(n);
+        let across: Vec<f32> = (0..n * n)
+            .map(|i| near(i % n).map(|x| self.fill_cov[i / n * n + x]).fold(0.0, f32::max))
+            .collect();
+        for (i, out) in self.outline_cov.iter_mut().enumerate() {
+            *out = near(i / n).map(|y| across[y * n + i % n]).fold(0.0, f32::max);
+        }
+    }
+
     fn finish(&self, style: &Style, corner: bool) -> Rendered {
         let size = self.raster.n;
         let g = style.opacity;
@@ -397,12 +435,12 @@ fn draw_lines(layers: &mut Layers, l: &Lines, c: f32, k: f32, rgb: Rgb, alpha: f
 
 /// Renders the crosshair. Never fails: an empty style gives a transparent image.
 pub fn render(style: &Style) -> Rendered {
-    let style = style.sanitized();
+    let style = style.clone().sanitized();
     let size = canvas_size(&style);
     let corner = corner_centered(&style);
     let c = size as f32 / 2.0; // the aim point (pixel centre or corner)
     let k = if corner { 0.0 } else { 0.5 };
-    let rot = (style.rotation != 0.0 && !style.custom).then(|| {
+    let rot = (style.rotation != 0.0 && style.mode() == Mode::Shape).then(|| {
         let r = style.rotation.to_radians();
         (r.cos(), r.sin())
     });
@@ -410,7 +448,11 @@ pub fn render(style: &Style) -> Rendered {
     let o = if style.outline.enabled { style.outline.thickness as f32 } else { 0.0 };
     let g = style.opacity;
 
-    if style.custom {
+    if style.mode() == Mode::Picture {
+        layers.add_picture(&style, if style.outline.enabled { style.outline.thickness } else { 0 });
+        return layers.finish(&style, corner);
+    }
+    if style.mode() == Mode::Pixels {
         let edge = (size - style.pixels.size()) as f32 / 2.0;
         for (x, y) in style.pixels.lit() {
             let shape = Shape::Rect { x: edge + x as f32, y: edge + y as f32, w: 1.0, h: 1.0 };
@@ -442,8 +484,9 @@ pub fn render(style: &Style) -> Rendered {
 /// Turns the slider-made shape into pixels, as a starting point for drawing.
 /// The flag is true when the shape was too big for the grid and got cropped.
 pub fn trace(style: &Style) -> (PixelGrid, bool) {
-    let mut s = *style;
+    let mut s = style.clone();
     s.custom = false;
+    s.picture.on = false;
     s.outline.enabled = false;
     for o in [&mut s.opacity, &mut s.dot.opacity, &mut s.inner.opacity, &mut s.outer.opacity, &mut s.circle.opacity] {
         *o = 1.0;
@@ -671,14 +714,14 @@ mod tests {
             if style.custom || style.rotation != 0.0 || style.circle.enabled || style.dot.round {
                 continue; // smooth shapes can't match exactly
             }
-            let mut a = style;
+            let mut a = style.clone();
             a.outline.enabled = false;
             for o in [&mut a.inner.opacity, &mut a.outer.opacity] {
                 *o = 1.0;
             }
             let (grid, cropped) = trace(&style);
             assert!(!cropped, "{id}");
-            let mut b = a;
+            let mut b = a.clone();
             b.custom = true;
             b.pixels = grid;
             let (a, b) = (render(&a), render(&b));
@@ -813,5 +856,63 @@ mod tests {
         assert_eq!(px(32, 32), [0, 255, 0]);
         assert_eq!(px(31, 31), [0, 255, 0]);
         assert_eq!(px(26, 32), [0, 0, 0]);
+    }
+
+    fn picture(art: &[&str]) -> Style {
+        use crate::picture::{tests::png_of, Bitmap, Picture};
+        Style::from_picture(Picture::new(Bitmap::open(&png_of(art)).unwrap()))
+    }
+
+    #[test]
+    fn picture_is_drawn_pixel_for_pixel_around_the_centre() {
+        for (art, corner) in [(vec!["#..#", ".oo.", ".oo.", "#..#"], true), (vec!["#...#", "..o..", "#...#"], false)] {
+            let mut s = picture(&art);
+            s.picture.size = s.picture.image.as_ref().unwrap().longest();
+            let r = render(&s);
+            assert_eq!(r.corner, corner);
+            assert_eq!(r.size, canvas_size(&s));
+            assert_eq!(r.size.is_multiple_of(2), corner);
+            let (left, top) = ((r.size as usize - art[0].len()) / 2, (r.size as usize - art.len()) / 2);
+            for y in 0..r.size as usize {
+                for x in 0..r.size as usize {
+                    let c = y.checked_sub(top).and_then(|y| art.get(y)).and_then(|row| row.as_bytes().get(x.checked_sub(left)?));
+                    let want = match c {
+                        Some(b'#') => [255, 0, 0, 255],
+                        Some(b'o') => [128, 128, 128, 128],
+                        _ => [0; 4],
+                    };
+                    assert_eq!(r.pixel(x as u32, y as u32), want, "{x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn picture_opacity_colour_and_outline() {
+        let mut s = picture(&["##", "##"]);
+        s.picture.size = 4; // enlarged, sharp
+        s.opacity = 0.5;
+        s.picture.recolor = true;
+        s.color = Rgb::new(0, 0, 255);
+        s.outline = Outline { enabled: true, thickness: 2, color: Rgb::new(0, 255, 0), opacity: 1.0 };
+        let r = render(&s);
+        assert_eq!(r.size, 4 + 2 * 3);
+        assert_eq!(r.pixel(3, 3), [0, 0, 128, 128], "half see-through, no outline beneath");
+        assert_eq!(r.pixel(2, 3), [0, 128, 0, 128]);
+        assert_eq!(r.pixel(1, 1), [0, 128, 0, 128], "outline is two wide, corners too");
+        assert_eq!(r.pixel(0, 3), [0; 4]);
+        assert_eq!(r.drawn_size(), 8);
+    }
+
+    #[test]
+    fn picture_only_shows_while_it_is_on() {
+        let mut s = picture(&["##", "##"]);
+        assert!(!s.is_empty());
+        let shape = render(&Style { outline: s.outline, ..Style::default() });
+        s.picture.on = false;
+        assert_eq!(render(&s), shape);
+        s.picture.on = true;
+        s.picture.image = None; // was damaged
+        assert_eq!(render(&s), shape);
     }
 }

@@ -17,6 +17,9 @@ pub struct RunningApp {
 }
 
 #[cfg(windows)]
+pub const PICK_TITLE: &str = "Choose a PNG for your crosshair";
+
+#[cfg(windows)]
 pub use win::*;
 
 #[cfg(windows)]
@@ -193,6 +196,35 @@ mod win {
         Ok(())
     }
 
+    /// Asks the user for a PNG. Blocks until they choose or cancel, so call it
+    /// on its own thread. `owner` is the window the dialog belongs to.
+    pub fn pick_png(owner: isize) -> Option<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::System::Com::*;
+        use windows_sys::Win32::UI::Controls::Dialogs::*;
+        // Folders from cloud drives and the like need COM on this thread.
+        let com = unsafe { CoInitializeEx(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) };
+        let filter = wide("PNG pictures\0*.png\0All files\0*.*\0");
+        let title = wide(PICK_TITLE);
+        let mut file = vec![0u16; 32768];
+        let ok = unsafe {
+            let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+            ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+            ofn.hwndOwner = owner as HWND;
+            ofn.lpstrFilter = filter.as_ptr();
+            ofn.lpstrFile = file.as_mut_ptr();
+            ofn.nMaxFile = file.len() as u32;
+            ofn.lpstrTitle = title.as_ptr();
+            ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+            GetOpenFileNameW(&mut ofn) != 0
+        };
+        if com >= 0 {
+            unsafe { CoUninitialize() };
+        }
+        let end = file.iter().position(|&c| c == 0)?;
+        ok.then(|| std::ffi::OsString::from_wide(&file[..end]).into())
+    }
+
     fn shell_open(target: &str) {
         unsafe {
             let op = wide("open");
@@ -236,11 +268,66 @@ mod other {
         Ok(())
     }
 
+    /// The file named in SCOPULAR_PICK, as if the user had chosen it.
+    pub fn pick_png(_owner: isize) -> Option<std::path::PathBuf> {
+        std::env::var_os("SCOPULAR_PICK").map(Into::into)
+    }
+
     pub fn open_url(url: &str) {
         let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
 
     pub fn open_folder(path: &std::path::Path) {
         let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
+/// Run with `cargo test -p scopular -- --ignored --nocapture --test-threads=1`.
+#[cfg(all(test, windows))]
+mod picker_test {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    /// Opens the picker, fills in the file name box, presses `button`.
+    fn pick(text: &str, button: i32) -> Option<std::path::PathBuf> {
+        let dialog = std::thread::spawn(|| pick_png(0));
+        let start = Instant::now();
+        let class = wide("#32770");
+        let title = wide(PICK_TITLE);
+        const NAME_BOX: i32 = 0x47C;
+        let hwnd = loop {
+            assert!(start.elapsed() < Duration::from_secs(30), "the file picker never opened");
+            std::thread::sleep(Duration::from_millis(100));
+            let h = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+            if !h.is_null() && unsafe { IsWindowVisible(h) != 0 && !GetDlgItem(h, NAME_BOX).is_null() } {
+                break h;
+            }
+        };
+        std::thread::sleep(Duration::from_millis(800));
+        unsafe {
+            SetDlgItemTextW(hwnd, NAME_BOX, wide(text).as_ptr());
+            std::thread::sleep(Duration::from_millis(300));
+            PostMessageW(hwnd, WM_COMMAND, button as usize, 0);
+        }
+        while !dialog.is_finished() {
+            assert!(start.elapsed() < Duration::from_secs(60), "the file picker never closed");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        dialog.join().unwrap()
+    }
+
+    #[test]
+    #[ignore = "needs a real Windows desktop"]
+    fn picking_a_file() {
+        let dir = std::env::temp_dir().join("scopular test ünï");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("my crosshair ✚.png");
+        std::fs::write(&file, b"x").unwrap();
+        let before = std::env::current_dir().unwrap();
+        assert_eq!(pick(&file.display().to_string(), IDOK), Some(file));
+        assert_eq!(pick("", IDCANCEL), None);
+        assert_eq!(std::env::current_dir().unwrap(), before, "the picker must not move us to another folder");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

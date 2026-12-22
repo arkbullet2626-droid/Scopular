@@ -199,7 +199,7 @@ impl Config {
     pub fn active_mut(&mut self) -> &mut Crosshair {
         if !self.crosshairs.iter().any(|c| c.id == self.active) {
             let src = self.crosshair(&self.active).unwrap_or(&library()[0]);
-            let copy = Crosshair { id: new_id("xh"), name: format!("My {}", src.name), style: src.style };
+            let copy = Crosshair { id: new_id("xh"), name: format!("My {}", src.name), style: src.style.clone() };
             self.add(copy);
         }
         let i = self.crosshairs.iter().position(|c| c.id == self.active).expect("active is in the list");
@@ -273,7 +273,7 @@ impl Config {
             if c.name.trim().is_empty() {
                 c.name = "Crosshair".into();
             }
-            c.style = c.style.sanitized();
+            c.style = std::mem::take(&mut c.style).sanitized();
         }
         if old_version < 2 {
             self.drop_library_copies();

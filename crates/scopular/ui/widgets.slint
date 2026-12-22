@@ -22,11 +22,9 @@ export global Theme {
     // Warnings, errors and destructive buttons only.
     out property <color> warn: #FF9466;
     out property <color> green: #5BE3A6;
-    // The crosshair's on/off button.
-    out property <color> on: #2FD37C;
-    out property <color> on-hover: #5BE098;
-    out property <color> off: #D8343C;
-    out property <color> off-hover: #E8545B;
+    // The light on the crosshair's on/off button.
+    out property <color> on: #2FE07F;
+    out property <color> off: #FF4850;
 }
 
 export component Heading inherits Text {
@@ -123,28 +121,40 @@ export component OToggle inherits Rectangle {
     }
 }
 
-// The main switch: the whole button is green when on and red when off. It also
-// says so in words, for people who can't tell the two colours apart.
+// The main switch: a button with a small light, green when on and red when off.
+// It also says so in words, for people who can't tell the two colours apart.
 export component PowerButton inherits Rectangle {
     in property <string> text;
     in property <bool> checked;
     callback toggled(bool);
-    width: 124px;
+    property <color> light: root.checked ? Theme.on : Theme.off;
+    width: 128px;
     height: 32px;
     border-radius: 3px;
-    background: root.checked ? (ta.has-hover ? Theme.on-hover : Theme.on) : (ta.has-hover ? Theme.off-hover : Theme.off);
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.panel;
     accessible-role: switch;
     accessible-label: root.text;
     accessible-checkable: true;
     accessible-checked: root.checked;
     accessible-action-default => { root.toggled(!root.checked); }
+    Rectangle {
+        x: 10px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.light.with-alpha(0.25);
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.light;
+        }
+    }
     Text {
-        width: parent.width;
+        x: 31px;
         height: parent.height;
         text: root.text + (root.checked ? " on" : " off");
-        color: root.checked ? Theme.on-accent : Theme.text;
-        font-weight: 700;
-        horizontal-alignment: center;
+        color: Theme.text;
         vertical-alignment: center;
     }
     ta := TouchArea {
