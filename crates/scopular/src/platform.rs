@@ -325,7 +325,9 @@ mod picker_test {
         let file = dir.join("my crosshair ✚.png");
         std::fs::write(&file, b"x").unwrap();
         let before = std::env::current_dir().unwrap();
-        assert_eq!(pick(&file.display().to_string(), IDOK), Some(file));
+        // Compare the files themselves: Windows may spell the folder in short form.
+        let picked = pick(&file.display().to_string(), IDOK).expect("a file was picked");
+        assert_eq!(picked.canonicalize().unwrap(), file.canonicalize().unwrap());
         assert_eq!(pick("", IDCANCEL), None);
         assert_eq!(std::env::current_dir().unwrap(), before, "the picker must not move us to another folder");
         std::fs::remove_dir_all(&dir).unwrap();
