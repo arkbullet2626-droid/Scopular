@@ -214,13 +214,18 @@ component Sheet inherits Rectangle {
         y: Math.floor(i / root.cols) * root.step-y;
         width: 136px;
         height: 136px;
-        background: i == root.selected ? Theme.accent : ta.has-hover ? Theme.hover : Theme.card;
+        property <brush> frame: i == root.selected ? Theme.accent : ta.has-hover ? Theme.hover : Theme.card.with-alpha(0.7);
+        // Four edges around a see-through middle: a filled frame would show through it.
+        Rectangle { x: 0px; y: 0px; width: 136px; height: 2px; background: frame; }
+        Rectangle { x: 0px; y: 2px; width: 2px; height: 108px; background: frame; }
+        Rectangle { x: 134px; y: 2px; width: 2px; height: 108px; background: frame; }
+        Rectangle { x: 0px; y: 110px; width: 136px; height: 26px; background: frame; }
         Rectangle {
             x: 2px;
             y: 2px;
             width: 132px;
             height: 108px;
-            background: root.backdrop;
+            background: root.backdrop.with-alpha(0.65);
             clip: true;
             Image {
                 x: Math.floor((parent.width - self.width) / 2 / 1phx) * 1phx;
@@ -347,6 +352,10 @@ export component AppWindow inherits Window {
     in property <bool> start-with-windows;
     in property <bool> start-in-tray;
     in property <bool> fullscreen-tips;
+    in property <bool> moving-background: true;
+
+    // Lines behind the pages, drawn at real screen pixels
+    in property <image> flow-image;
 
     callback toggle-enabled(bool);
     callback select-preset(int);
@@ -364,6 +373,8 @@ export component AppWindow inherits Window {
     callback import-code(string) -> bool;
 
     callback canvas-resized(int, int);
+    // width, height, distance from the top of the window
+    callback page-resized(int, int, int);
     callback set-pixel-mode(bool);
     // phase (0 press, 1 drag, 2 release), column, row, erase
     callback paint(int, int, int, bool);
@@ -391,6 +402,7 @@ export component AppWindow inherits Window {
     callback set-start-with-windows(bool);
     callback set-start-in-tray(bool);
     callback set-fullscreen-tips(bool);
+    callback set-moving-background(bool);
     callback open-folder();
     callback open-discord();
     callback open-github();
@@ -490,6 +502,21 @@ export component AppWindow inherits Window {
         // ───────────── Pages ─────────────
         Rectangle {
             vertical-stretch: 1;
+            clip: true;
+            function report() {
+                root.page-resized(Math.ceil(self.width / 1phx), Math.ceil(self.height / 1phx), Math.round(self.absolute-position.y / 1phx));
+            }
+            init => { self.report(); }
+            changed width => { self.report(); }
+            changed height => { self.report(); }
+
+            if root.page != 1: Image {
+                x: 0px;
+                y: 0px;
+                width: self.source.width * 1phx;
+                height: self.source.height * 1phx;
+                source: root.flow-image;
+            }
 
             // PRESETS
             if root.page == 0: VerticalLayout {
@@ -1171,6 +1198,11 @@ export component AppWindow inherits Window {
                         text: "Tell me when exclusive fullscreen may hide the crosshair";
                         checked: root.fullscreen-tips;
                         toggled(v) => { root.set-fullscreen-tips(v); }
+                    }
+                    OToggle {
+                        text: "Background moves with the mouse";
+                        checked: root.moving-background;
+                        toggled(v) => { root.set-moving-background(v); }
                     }
                     OToggle {
                         text: "Start with Windows";

@@ -55,6 +55,18 @@ impl Rendered {
     /// nearest-neighbour so each screen pixel becomes a `zoom` x `zoom` block,
     /// with the aim point exactly in the middle of the output. Returns opaque RGBA.
     pub fn preview(&self, bg: Rgb, zoom: u32, out_size: u32) -> Vec<u8> {
+        let mut out = self.zoomed(zoom, out_size);
+        for p in out.as_chunks_mut::<4>().0 {
+            let clear = 255 - p[3] as u32;
+            for (c, b) in p.iter_mut().zip([bg.r, bg.g, bg.b, 255]) {
+                *c = (*c as u32 + (b as u32 * clear + 127) / 255).min(255) as u8;
+            }
+        }
+        out
+    }
+
+    /// The same without a background: premultiplied RGBA.
+    pub fn zoomed(&self, zoom: u32, out_size: u32) -> Vec<u8> {
         let z = zoom.max(1) as f32;
         let half_out = out_size as f32 / 2.0;
         let aim = self.aim();
@@ -64,15 +76,10 @@ impl Rendered {
             let sy = src_index(oy);
             for ox in 0..out_size {
                 let sx = src_index(ox);
-                let inside = sx >= 0 && sy >= 0 && (sx as u32) < self.size && (sy as u32) < self.size;
-                let src = if inside { self.pixel(sx as u32, sy as u32) } else { [0, 0, 0, 0] };
-                let a = src[3] as u32;
-                let blend = |s: u8, b: u8| (s as u32 + (b as u32 * (255 - a) + 127) / 255).min(255) as u8;
-                let i = ((oy * out_size + ox) * 4) as usize;
-                out[i] = blend(src[0], bg.r);
-                out[i + 1] = blend(src[1], bg.g);
-                out[i + 2] = blend(src[2], bg.b);
-                out[i + 3] = 255;
+                if sx >= 0 && sy >= 0 && (sx as u32) < self.size && (sy as u32) < self.size {
+                    let i = ((oy * out_size + ox) * 4) as usize;
+                    out[i..i + 4].copy_from_slice(&self.pixel(sx as u32, sy as u32));
+                }
             }
         }
         out

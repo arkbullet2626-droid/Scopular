@@ -10,12 +10,15 @@ use scopular_core::config::{exe_matches, is_library, library, new_id, DISPLAY_FO
 use scopular_core::pixels::PixelGrid;
 use scopular_core::presets::KNOWN_GAMES;
 use scopular_core::style::{Arms, Circle, Dot, Lines, Outline};
-use scopular_core::{import, render, share, Config, Crosshair, GameProfile, Hotkey, Rgb, Style};
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use scopular_core::{import, render, share, Config, Crosshair, Flow, GameProfile, Hotkey, Rgb, Style};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+/// `page` value of the Design tab, whose canvas covers the background.
+const DESIGN_PAGE: i32 = 1;
 const PREVIEW_BGS: [Rgb; 4] = [
     Rgb::new(0x28, 0x2C, 0x28),
     Rgb::new(0xCD, 0xD0, 0xD4),
@@ -48,6 +51,13 @@ struct Ctx {
     /// Hotkey errors found before registering (bad key, duplicate).
     hk_local_errors: RefCell<[String; 3]>,
     notice_timer: slint::Timer,
+    flow: RefCell<Flow>,
+    /// Top of the page area in the window, in real screen pixels.
+    flow_top: Cell<i32>,
+    flow_timer: slint::Timer,
+    flow_time: Cell<Instant>,
+    /// Where the mouse last was over the page area.
+    mouse: Cell<Option<(f32, f32)>>,
     told_about_tray: RefCell<bool>,
 }
 
@@ -165,7 +175,7 @@ fn even(v: f32) -> u32 {
 }
 
 /// `px` real screen pixels square. Only even zooms, so every side matches.
-fn thumb(style: &Style, bg: Rgb, px: u32, scale: f32) -> Image {
+fn thumb(style: &Style, px: u32, scale: f32) -> Image {
     let r = render(style);
     let drawn = r.drawn_size();
     let mut zoom = even(4.0 * scale);
@@ -175,7 +185,7 @@ fn thumb(style: &Style, bg: Rgb, px: u32, scale: f32) -> Image {
     if drawn * zoom > px {
         zoom = 1;
     }
-    image(&r.preview(bg, zoom, px), px, px)
+    Image::from_rgba8_premultiplied(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&r.zoomed(zoom, px), px, px))
 }
 
 fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
@@ -209,7 +219,7 @@ impl Ctx {
         let ui = self.ui();
         ui.set_notice(text.into());
         let weak = self.ui.clone();
-        self.notice_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(5), move || {
+        self.notice_timer.start(slint::TimerMode::SingleShot, Duration::from_secs(5), move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_notice("".into());
             }
@@ -233,7 +243,45 @@ impl Ctx {
 
     fn preset_item(&self, name: &str, style: &Style) -> PresetItem {
         let scale = self.ui().window().scale_factor();
-        PresetItem { name: name.into(), thumb: thumb(style, self.backdrop(), even(104.0 * scale), scale) }
+        PresetItem { name: name.into(), thumb: thumb(style, even(104.0 * scale), scale) }
+    }
+
+    // Background lines
+
+    fn resize_flow(&self, w: u32, h: u32) {
+        *self.flow.borrow_mut() = Flow::new(w, h, self.ui().window().scale_factor());
+        self.draw_flow();
+    }
+
+    fn draw_flow(&self) {
+        let flow = self.flow.borrow();
+        let (w, h) = flow.size();
+        self.ui().set_flow_image(Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&flow.draw(), w, h)));
+    }
+
+    /// The mouse moved in the window, or left it.
+    fn mouse_moved(&self, at: Option<(f32, f32)>) {
+        let ui = self.ui();
+        let at = at.map(|(x, y)| (x, y - self.flow_top.get() as f32));
+        let (Some(from), Some(to)) = (self.mouse.replace(at), at) else { return };
+        if !ui.get_moving_background() || ui.get_page() == DESIGN_PAGE {
+            return;
+        }
+        self.flow.borrow_mut().stir(from, to);
+        if self.flow.borrow().is_moving() && !self.flow_timer.running() {
+            self.flow_time.set(Instant::now());
+            // Runs only until the lines settle.
+            self.flow_timer.start(slint::TimerMode::Repeated, Duration::from_millis(16), || ctx().flow_frame());
+        }
+    }
+
+    fn flow_frame(&self) {
+        let now = Instant::now();
+        let moving = self.flow.borrow_mut().step((now - self.flow_time.replace(now)).as_secs_f32());
+        if !moving {
+            self.flow_timer.stop();
+        }
+        self.draw_flow();
     }
 
     fn refresh_presets(&self, cfg: &Config) {
@@ -258,7 +306,7 @@ impl Ctx {
         }
     }
 
-    /// The library only changes with the backdrop or the display scale.
+    /// The library only changes with the display scale.
     fn refresh_library(&self) {
         let items = library().iter().map(|c| self.preset_item(&c.name, &c.style)).collect();
         self.ui().set_library(model(items));
@@ -480,6 +528,7 @@ impl Ctx {
         ui.set_start_with_windows(s.start_with_windows);
         ui.set_start_in_tray(s.start_in_tray);
         ui.set_fullscreen_tips(s.fullscreen_tips);
+        ui.set_moving_background(s.moving_background);
     }
 
     fn refresh_status(&self, cfg: &Config) {
@@ -789,15 +838,38 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
         *c.preview_bg.borrow_mut() = (i.max(0) as usize).min(PREVIEW_BGS.len() - 1);
         let cfg = c.store.lock().clone();
         c.refresh_presets(&cfg);
-        c.refresh_library();
     });
 
     ui.on_scale_changed(|| {
         let c = ctx();
+        let (w, h) = c.flow.borrow().size();
+        c.resize_flow(w, h);
         let cfg = c.store.lock().clone();
         c.refresh_presets(&cfg);
         c.refresh_library();
     });
+
+    // Background lines
+    ui.on_page_resized(|w, h, top| {
+        let c = ctx();
+        c.flow_top.set(top);
+        let size = (w.max(0) as u32, h.max(0) as u32);
+        if c.flow.borrow().size() != size {
+            c.resize_flow(size.0, size.1);
+        }
+    });
+    {
+        use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+        // Buttons take mouse moves for themselves, so listen to the whole window.
+        ui.window().on_winit_window_event(|_, event| {
+            match event {
+                WindowEvent::CursorMoved { position, .. } => ctx().mouse_moved(Some((position.x as f32, position.y as f32))),
+                WindowEvent::CursorLeft { .. } => ctx().mouse_moved(None),
+                _ => {}
+            }
+            EventResult::Propagate
+        });
+    }
 
     // Design canvas
     ui.on_canvas_resized(|w, h| {
@@ -1024,6 +1096,18 @@ fn wire(ui: &AppWindow, c: &Rc<Ctx>) {
         c.ui().set_fullscreen_tips(v);
     });
 
+    ui.on_set_moving_background(|v| {
+        let c = ctx();
+        c.store.lock().settings.moving_background = v;
+        c.changed();
+        c.ui().set_moving_background(v);
+        if !v {
+            c.flow_timer.stop();
+            c.flow.borrow_mut().settle();
+            c.draw_flow();
+        }
+    });
+
     ui.on_set_start_with_windows(|v| {
         let c = ctx();
         match platform::set_autostart(v) {
@@ -1117,6 +1201,11 @@ pub fn run(store: Arc<Store>, load_warning: Option<String>, start_hidden: bool) 
         status: RefCell::new(Status::default()),
         hk_local_errors: RefCell::new(Default::default()),
         notice_timer: slint::Timer::default(),
+        flow: RefCell::new(Flow::new(0, 0, 1.0)),
+        flow_top: Cell::new(0),
+        flow_timer: slint::Timer::default(),
+        flow_time: Cell::new(Instant::now()),
+        mouse: Cell::new(None),
         told_about_tray: RefCell::new(false),
     });
     CTX.with(|x| *x.borrow_mut() = Some(c.clone()));

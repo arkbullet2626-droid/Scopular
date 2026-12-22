@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::field_reassign_with_default))]
 
 pub mod config;
+pub mod flow;
 pub mod hotkey;
 pub mod import;
 pub mod pixels;
@@ -13,6 +14,7 @@ pub mod share;
 pub mod style;
 
 pub use config::{Config, Crosshair, GameProfile, Resolved};
+pub use flow::Flow;
 pub use hotkey::Hotkey;
 pub use pixels::PixelGrid;
 pub use render::{render, Rendered};

@@ -100,6 +100,8 @@ pub struct Settings {
     pub start_in_tray: bool,
     /// Warn when a game is in exclusive fullscreen (overlays can't show there).
     pub fullscreen_tips: bool,
+    /// The window's background lines follow the mouse.
+    pub moving_background: bool,
 }
 
 impl Default for Settings {
@@ -113,6 +115,7 @@ impl Default for Settings {
             start_with_windows: false,
             start_in_tray: false,
             fullscreen_tips: true,
+            moving_background: true,
         }
     }
 }
